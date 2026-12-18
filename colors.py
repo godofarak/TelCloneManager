@@ -1,5 +1,5 @@
 
-__TCM_FILE_HASH__ = "colors00001"
+__TCM_FILE_HASH__ = "colors00002"
 
 class C:
     """ANSI color codes for terminal output."""

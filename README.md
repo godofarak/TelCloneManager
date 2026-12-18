@@ -1,6 +1,6 @@
 # TelCloneManager
 
-Telegram automation software for managing a main Telegram account and multiple clone accounts with Telethon. The project also includes an optional web dashboard, a localhost admin API, a CLI client, media utilities, persistent loop state, and an optional aiogram-based Clone Manager.
+Telegram automation software for managing a main Telegram account and multiple clone accounts with Telethon. The project also includes a localhost admin API, a CLI client, media utilities, persistent loop state, and an optional aiogram-based Clone Manager.
 
 > ⚠️ **WARNING: Misuse of this source code, including unauthorized automation, abusive behavior, or spam, may result in Telegram restricting or permanently banning the account(s) involved. Use this project responsibly and comply with Telegram's Terms of Service and applicable laws.** ⚠️
 
@@ -26,6 +26,7 @@ The exact Python package versions are pinned in [`requirements.txt`](requirement
 ```text
 telethon==1.44.0
 Flask==3.0.3
+waitress==3.0.2
 PySocks==1.7.1
 Pillow==12.3.0
 aiogram==3.31.0
@@ -169,10 +170,6 @@ BRIDGE_INVITE_LINK=
 BUTTON_CLICK_TIMEOUT=30
 AUTO_DELETE_DELAY=1
 
-# Web dashboard
-WEB_PASSWORD=replace_with_a_strong_password
-WEB_SECRET_KEY=replace_with_a_long_random_secret
-
 # Local admin API used by cli_client.py
 ADMIN_API_HOST=127.0.0.1
 ADMIN_API_PORT=1600
@@ -182,8 +179,6 @@ ADMIN_API_TOKEN=replace_with_a_long_random_token
 CLONE_MANAGER_BOT_TOKEN=replace_with_botfather_token
 CLONE_MANAGER_BOT_USERNAME=your_clone_manager_bot_username
 
-# Optional media directory
-MUSIC_DIR=./music
 ```
 
 Then restrict the file permissions:
@@ -192,7 +187,7 @@ Then restrict the file permissions:
 chmod 600 .env
 ```
 
-At minimum, `API_ID` and `API_HASH` are required for Telegram connectivity. The Clone Manager requires `CLONE_MANAGER_BOT_TOKEN`. The CLI requires a matching `ADMIN_API_TOKEN`.
+At minimum, `API_ID` and `API_HASH` are required for Telegram connectivity. The Clone Manager reads `BOT_TOKEN` and `MAIN_USER_ID` from the project `.env` file. The CLI requires a matching `ADMIN_API_TOKEN`. On first launch, the program creates `.env` with private file permissions.
 
 ## Create Telegram sessions with `cli_client.py`
 
@@ -315,7 +310,7 @@ cd /path/to/TelCloneManager
 ./venv/bin/python -u main.py
 ```
 
-The application starts the Telethon automation, the optional Clone Manager, the web dashboard, and the localhost admin API according to the configured environment.
+The application starts the Telethon automation, the optional Clone Manager, and the localhost admin API according to the configured environment.
 
 ## Run inside screen
 

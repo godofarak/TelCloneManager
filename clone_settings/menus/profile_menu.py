@@ -2,7 +2,7 @@
 Profile management menu — photo, name, bio, username for clones.
 """
 
-__TCM_FILE_HASH__ = "clone_settings__menus__profile_menu00001"
+__TCM_FILE_HASH__ = "clone_settings__menus__profile_menu00002"
 
 
 from ..utils.keyboards import make_inline_keyboard

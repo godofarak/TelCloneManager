@@ -2,14 +2,16 @@
 Send command handler with state persistence, bridge fallback, and Dclick support.
 """
 
-__TCM_FILE_HASH__ = "handlers__send_handler00008"
+__TCM_FILE_HASH__ = "handlers__send_handler00015"
 
 
 import asyncio
 import hashlib
 import logging
+import re
 import sqlite3
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import List, Optional, Tuple
 
@@ -116,6 +118,28 @@ async def _edit_status(message, text):
         logger.debug(f"[SEND] Status edit skipped: {e}")
 
 
+def _make_loop_send_callback(loop_id, callback=None):
+    if loop_id is None:
+        return callback
+
+    def _record_loop_send(message):
+                                                                         
+                                                    
+        update_loop_progress(
+            loop_id[0],
+            loop_id[1],
+            phase="sender_sent",
+            last_sent_message_id=getattr(message, "id", None),
+            last_sent_at=datetime.now().astimezone().isoformat(
+                timespec="seconds"
+            ),
+        )
+        if callback is not None:
+            callback(message)
+
+    return _record_loop_send
+
+
 def _append_status_result(initial_status_text, result_text):
     if not initial_status_text:
         return result_text
@@ -126,18 +150,25 @@ def _select_clones(all_clients, all_names, clone_indices):
     if clone_indices is None:
         return all_clients, all_names
 
+                                                                            
+                                                                        
+                                                                         
+    clients_by_number = {}
+    for client, name in zip(all_clients, all_names):
+        match = re.fullmatch(
+            r"clone(\d+)", Path(str(name)).stem, flags=re.IGNORECASE
+        )
+        if match:
+            clients_by_number[int(match.group(1))] = (client, name)
+
     selected_clients = []
     selected_names = []
-    skipped = []
-    for idx in clone_indices:
-        zero_idx = idx - 1
-        if 0 <= zero_idx < len(all_clients):
-            selected_clients.append(all_clients[zero_idx])
-            selected_names.append(all_names[zero_idx])
-        else:
-            skipped.append(idx)
-    if skipped:
-        logger.warning(f"[SEND] Skipped invalid indices: {skipped}")
+    for index in clone_indices:
+        selected = clients_by_number.get(int(index))
+        if selected is not None:
+            client, name = selected
+            selected_clients.append(client)
+            selected_names.append(name)
     return selected_clients, selected_names
 
 
@@ -434,6 +465,7 @@ def register_send_handler(automation):
                     reply_timeout=reply_timeout,
                     loop_id=make_loop_key(event.chat_id, text),
                     sender_order=params["sender_order"],
+                    clone_indices=clone_indices,
                 )
             )
             await automation.loops.register(key, task)
@@ -887,6 +919,8 @@ async def _execute_send_with_state(
         logger.warning("[SEND] No senders available")
         return
 
+    effective_on_sent = _make_loop_send_callback(loop_id, on_sent)
+
     if start_sender_index:
         if start_sender_index >= len(senders):
             start_sender_index = 0
@@ -926,7 +960,7 @@ async def _execute_send_with_state(
             dclick_delay=dclick_delay,
             status_message=status_message,
             initial_status_text=initial_status_text,
-            on_sent=on_sent,
+            on_sent=effective_on_sent,
             on_actions_complete=on_actions_complete,
             click_reply_to_sent=click_reply_to_sent,
         )
@@ -970,7 +1004,7 @@ async def _execute_send_with_state(
                 override_target=effective_target,
                 dclick_text=dclick_text,
                 dclick_delay=dclick_delay,
-                on_sent=on_sent,
+                on_sent=effective_on_sent,
                 on_actions_complete=on_actions_complete,
                 click_reply_to_sent=click_reply_to_sent,
                 existing_message_id=existing_message_id,
@@ -1027,7 +1061,7 @@ async def _execute_send_with_state(
                     dclick_text=dclick_text,
                     dclick_delay=dclick_delay,
                     return_message=loop_id is not None,
-                    on_sent=on_sent,
+                    on_sent=effective_on_sent,
                     click_reply_to_sent=click_reply_to_sent,
                     existing_message_id=existing_message_id,
                 )
@@ -1129,6 +1163,7 @@ async def _send_loop(
     reply_timeout=None,
     loop_id=None,
     sender_order=None,
+    clone_indices=None,
 ):
     chat_id = key[0]
 
@@ -1151,6 +1186,7 @@ async def _send_loop(
 
 
     sleep_interval = max(1, int(loop_interval or 0))
+    waiting_for_senders = False
     try:
         while True:
             if not resume_current_cycle:
@@ -1168,16 +1204,37 @@ async def _send_loop(
                 f"[LOOP] ━━━ Iteration {iteration} ━━━ "
                 f'chat={chat_id} text="{text}"'
             )
+                                                                           
+                                                                            
+            cycle_clients, cycle_names = _select_clones(
+                automation.clone_clients,
+                automation.clone_names,
+                clone_indices,
+            )
+            cycle_sender_order = (
+                (["Main"] if include_me else []) + list(cycle_names)
+            )
+            if not cycle_sender_order:
+                if not waiting_for_senders:
+                    logger.warning(
+                        "[SEND] No senders available; checking again in 5s…"
+                    )
+                    waiting_for_senders = True
+                resume_current_cycle = True
+                await asyncio.sleep(min(5, sleep_interval))
+                continue
+            waiting_for_senders = False
             if rep_chat_id is not None:
                 await _execute_reply_chain_loop(
                     automation, chat_target, text, include_me, delay,
                     loop_interval,
-                    selected_clients=selected_clients,
-                    selected_names=selected_names,
+                    selected_clients=cycle_clients,
+                    selected_names=cycle_names,
                     rep_chat_id=rep_chat_id,
                     button_text=button_text,
                     click_chain_delay=click_chain_delay,
                     reply_timeout=reply_timeout,
+                    loop_id=loop_id,
                 )
             else:
                 await _execute_send_with_state(
@@ -1186,8 +1243,8 @@ async def _send_loop(
                     click_chain_delay=click_chain_delay,
                     reply_text=reply_text,
                     if_structure=if_structure,
-                    selected_clients=selected_clients,
-                    selected_names=selected_names,
+                    selected_clients=cycle_clients,
+                    selected_names=cycle_names,
                     reply_to=reply_to,
                     dclick_text=dclick_text,
                     dclick_delay=dclick_delay,
@@ -1195,7 +1252,7 @@ async def _send_loop(
                     initial_status_text=initial_status_text,
                     loop_id=loop_id,
                     start_sender_index=start_sender_index,
-                    sender_order=sender_order,
+                    sender_order=cycle_sender_order,
                 )
             update_loop_iteration(chat_id, text)
             if loop_id is not None:
@@ -1209,13 +1266,17 @@ async def _send_loop(
                     last_action="cycle_completed",
                 )
             start_sender_index = 0
-            await _edit_status(
-                status_message,
-                f"🔁 **Loop active**\n"
-                f"Target: `{chat_target.send_target}`\n"
-                f"Iteration: {iteration} ✅\n"
-                f"Next run in: {sleep_interval}s",
-            )
+                                                                         
+                                                                              
+                                                                     
+            if rep_chat_id is None:
+                await _edit_status(
+                    status_message,
+                    f"🔁 **Loop active**\n"
+                    f"Target: `{chat_target.send_target}`\n"
+                    f"Iteration: {iteration} ✅\n"
+                    f"Next run in: {sleep_interval}s",
+                )
 
             if rep_chat_id is None:
                 logger.info(f"[LOOP] Sleeping {sleep_interval}s…")
@@ -1285,11 +1346,10 @@ async def resume_all_loops(automation):
                 if time_until_next < 0:
                     logger.info(
                         f"[RESUME] Loop \"{text}\" overdue "
-                        f"{-time_until_next:.0f}s — delaying one full interval"
+                        f"{-time_until_next:.0f}s — sending immediately"
                     )
-
-
-                    initial_sleep = max(0, params.get("loop_interval", 0))
+                                                                         
+                    initial_sleep = 0
                 else:
                     initial_sleep = time_until_next
                     logger.info(
@@ -1328,6 +1388,7 @@ async def resume_all_loops(automation):
                         reply_timeout=params.get("reply_timeout"),
                         loop_id=key,
                         sender_order=params.get("sender_order"),
+                        clone_indices=params.get("clone_indices"),
                     )
                 )
                 await automation.loops.register(key, task)
@@ -1360,6 +1421,7 @@ async def _execute_reply_chain_loop(
     on_sent=None,
     on_actions_complete=None,
     click_reply_to_sent=False,
+    loop_id=None,
 ):
     """Send one reply-triggered chain iteration.
 
@@ -1381,6 +1443,8 @@ async def _execute_reply_chain_loop(
     senders.extend(zip(clients, names))
     if not senders:
         return
+
+    effective_on_sent = _make_loop_send_callback(loop_id, on_sent)
 
     effective_target = chat_target.send_target
     identity_cache = {}
@@ -1427,7 +1491,7 @@ async def _execute_reply_chain_loop(
                 all_clone_names=names,
                 override_target=effective_target,
                 return_message=True,
-                on_sent=on_sent,
+                on_sent=effective_on_sent,
                 click_reply_to_sent=click_reply_to_sent,
             )
             if sent is False or sent is None:

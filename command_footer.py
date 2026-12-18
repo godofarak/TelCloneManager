@@ -1,6 +1,6 @@
 """Keep the original command visible on edited Telethon status messages."""
 
-__TCM_FILE_HASH__ = "command_footer00001"
+__TCM_FILE_HASH__ = "command_footer00002"
 
 
 import html

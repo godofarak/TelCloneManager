@@ -7,7 +7,7 @@ so they can be resumed after a restart (Ctrl+C, crash, or manual reload).
 State file: sessions/_runtime_state.json
 """
 
-__TCM_FILE_HASH__ = "state_persistence00002"
+__TCM_FILE_HASH__ = "state_persistence00004"
 
 
 import os
@@ -78,6 +78,8 @@ def load_state_from_disk() -> Dict:
                 info["last_reply_message_id"] = None
             if "last_action" not in info:
                 info["last_action"] = None
+            if "last_sent_at" not in info:
+                info["last_sent_at"] = None
             if "checkpoint_at" not in info:
                 info["checkpoint_at"] = info.get("started_at", time.time())
         logger.info(
@@ -308,6 +310,7 @@ def register_loop(chat_id: int, text: str, params: Dict) -> str:
             "current_sender_name": None,
             "phase": "scheduled",
             "last_sent_message_id": None,
+            "last_sent_at": None,
             "last_reply_message_id": None,
             "last_action": None,
         }
@@ -341,6 +344,7 @@ def update_loop_progress(
     current_sender_name=_UNSET,
     phase=_UNSET,
     last_sent_message_id=_UNSET,
+    last_sent_at=_UNSET,
     last_reply_message_id=_UNSET,
     last_action=_UNSET,
     next_iteration_at=_UNSET,
@@ -358,6 +362,7 @@ def update_loop_progress(
             "current_sender_name": current_sender_name,
             "phase": phase,
             "last_sent_message_id": last_sent_message_id,
+            "last_sent_at": last_sent_at,
             "last_reply_message_id": last_reply_message_id,
             "last_action": last_action,
             "next_iteration_at": next_iteration_at,

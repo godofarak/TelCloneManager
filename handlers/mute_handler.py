@@ -1,6 +1,6 @@
 """Main-only notification suppression for selected groups/chats."""
 
-__TCM_FILE_HASH__ = "handlers__mute_handler00001"
+__TCM_FILE_HASH__ = "handlers__mute_handler00002"
 
 
 import logging

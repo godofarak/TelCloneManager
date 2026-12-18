@@ -2,7 +2,7 @@
 Privacy settings menu — profile photo, phone, last seen, etc.
 """
 
-__TCM_FILE_HASH__ = "clone_settings__menus__privacy_menu00001"
+__TCM_FILE_HASH__ = "clone_settings__menus__privacy_menu00002"
 
 
 from ..utils.keyboards import make_inline_keyboard

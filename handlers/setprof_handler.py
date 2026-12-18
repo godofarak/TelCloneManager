@@ -7,7 +7,7 @@ Downloads the replied photo/video, watermarks it with the clone's name
 Main is NEVER modified — only clones.
 """
 
-__TCM_FILE_HASH__ = "handlers__setprof_handler00001"
+__TCM_FILE_HASH__ = "handlers__setprof_handler00002"
 
 
 import os

@@ -10,7 +10,7 @@ Supports:
   - Per-session, per-chat reaction cache
 """
 
-__TCM_FILE_HASH__ = "react_engine00001"
+__TCM_FILE_HASH__ = "react_engine00002"
 
 
 import asyncio

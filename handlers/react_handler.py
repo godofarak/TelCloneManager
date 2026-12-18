@@ -9,7 +9,7 @@ Handler for react commands:
 
 """
 
-__TCM_FILE_HASH__ = "handlers__react_handler00001"
+__TCM_FILE_HASH__ = "handlers__react_handler00002"
 
 
 import asyncio

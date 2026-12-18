@@ -1,6 +1,6 @@
 """Handler for reporting Telegram chat IDs to Saved Messages."""
 
-__TCM_FILE_HASH__ = "handlers__chatid_handler00001"
+__TCM_FILE_HASH__ = "handlers__chatid_handler00002"
 
 
 import logging

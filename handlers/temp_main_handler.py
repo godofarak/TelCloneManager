@@ -13,7 +13,7 @@ the temp main user and processes known commands:
   - +me is always disabled for temp main
 """
 
-__TCM_FILE_HASH__ = "handlers__temp_main_handler00002"
+__TCM_FILE_HASH__ = "handlers__temp_main_handler00003"
 
 
 import asyncio

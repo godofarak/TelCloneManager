@@ -2,7 +2,7 @@
 
 """Safe GitHub updater and Telegram update notifier for TelCloneManager."""
 
-__TCM_FILE_HASH__ = "updater00003"
+__TCM_FILE_HASH__ = "updater00006"
 
 import asyncio
 import base64

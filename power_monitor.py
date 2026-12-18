@@ -1,6 +1,6 @@
 """Persist bot power heartbeats and report downtime after a restart."""
 
-__TCM_FILE_HASH__ = "power_monitor00001"
+__TCM_FILE_HASH__ = "power_monitor00002"
 
 
 import asyncio

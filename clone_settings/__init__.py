@@ -19,7 +19,7 @@ Architecture:
   - utils/               → Shared keyboards, formatters
 """
 
-__TCM_FILE_HASH__ = "clone_settings____init__00001"
+__TCM_FILE_HASH__ = "clone_settings____init__00002"
 
 
 import logging

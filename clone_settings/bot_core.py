@@ -6,7 +6,7 @@ The clone accounts continue to be controlled by the existing Telethon
 user clients on that same loop.
 """
 
-__TCM_FILE_HASH__ = "clone_settings__bot_core00002"
+__TCM_FILE_HASH__ = "clone_settings__bot_core00008"
 
 
 import asyncio
@@ -20,7 +20,7 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.filters import Command
 from telethon import events
 
-from config import CLONE_MANAGER_BOT_TOKEN
+from config import CLONE_MANAGER_BOT_TOKEN, MAIN_USER_ID
 
 logger = logging.getLogger("CloneManager")
 
@@ -145,6 +145,58 @@ async def _finish_update_restart(automation):
         logger.error("[CLONE-MGR] Could not finish the post-update menu", exc_info=True)
 
 
+def build_main_offline_status(automation):
+    clones = list(getattr(automation, "clone_clients", []) or [])
+    online = sum(1 for client in clones if client.is_connected())
+    loops = len(getattr(getattr(automation, "loops", None), "active", {}))
+    mirror = "ON ✅" if getattr(automation, "mirror_mode", False) else "OFF ❌"
+    return (
+        "🤖 **Clone Manager**\n\n"
+        "Welcome, admin!\n\n"
+        "📊 **Current Status:**\n"
+        f"  • Clones: {online}/{len(clones)} online\n"
+        f"  • Mirror: {mirror}\n"
+        f"  • Loops: {loops}\n\n"
+        "Main account is not connected. Use the button below to create its session."
+    )
+
+
+async def _send_main_bootstrap_prompt(chat_id, automation):
+    """Prompt the configured admin to create Main whenever it is unavailable."""
+    if _bot_client is None or chat_id is None:
+        return False
+
+    from .callback_handler import _main_contact_keyboard, set_pending_input
+    import config
+
+    status = build_main_offline_status(automation)
+    if not config.API_ID or not config.API_HASH:
+        from .utils.keyboards import make_inline_keyboard
+
+        set_pending_input(chat_id, "session:api_id", {})
+        await _bot_client.send_message(
+            chat_id,
+            status + "\n\nSend the Telegram API ID first. "
+            "Your message will be deleted after it is received.",
+            parse_mode="Markdown",
+            reply_markup=make_inline_keyboard([
+                [("Create Main session", "session:create:main")],
+                [("Cancel", "session:create:cancel")],
+            ]),
+        )
+    else:
+        set_pending_input(chat_id, "session:phone_contact", {
+            "session_type": "main",
+        })
+        await _bot_client.send_message(
+            chat_id,
+            status,
+            parse_mode="Markdown",
+            reply_markup=_main_contact_keyboard(),
+        )
+    return True
+
+
 def is_admin(user_id: int) -> bool:
     if user_id is None:
         return False
@@ -175,7 +227,14 @@ def can_operate(user_id: int) -> bool:
         pass
     try:
         from commander_manager import is_active
-        return is_active(user_id)
+        if is_active(user_id):
+            return True
+                                                                          
+                                                                     
+        return (
+            getattr(_automation, "main_client", None) is None
+            and is_admin(user_id)
+        )
     except Exception:
         return _admin_user_id is not None and user_id == _admin_user_id
 
@@ -208,12 +267,14 @@ async def _start_bot(automation):
     
     
     
-    _admin_user_id = None
+    _admin_user_id = MAIN_USER_ID
     main_client = getattr(automation, "main_client", None)
     try:
         if main_client is not None and main_client.is_connected():
             main_user = await main_client.get_me()
-            _admin_user_id = getattr(main_user, "id", None)
+            main_account_id = getattr(main_user, "id", None)
+            if _admin_user_id is None:
+                _admin_user_id = main_account_id
             automation._admin_user_id = _admin_user_id
             from commander_manager import (
                 active_name,
@@ -274,8 +335,24 @@ async def _start_bot(automation):
         if not can_operate(message.from_user.id if message.from_user else None):
             return
 
+        user_id = message.from_user.id if message.from_user else None
+        main_online = bool(
+            getattr(automation, "main_client", None) is not None
+            and automation.main_client.is_connected()
+            and getattr(automation, "main_available", False)
+        )
+        if not main_online:
+            await _send_main_bootstrap_prompt(user_id, automation)
+            return
+
         clone_count = len(automation.clone_clients)
         online = sum(1 for client in automation.clone_clients if client.is_connected())
+        keyboard = None
+        if getattr(automation, "main_client", None) is None:
+            from .utils.keyboards import make_inline_keyboard
+            keyboard = make_inline_keyboard([
+                [("👤 Create Main session", "session:create:main")],
+            ])
         await message.answer(
             "🤖 **Clone Manager**\n\n"
             "Welcome, admin!\n\n"
@@ -283,7 +360,12 @@ async def _start_bot(automation):
             f"  • Clones: {online}/{clone_count} online\n"
             f"  • Mirror: {'ON ✅' if automation.mirror_mode else 'OFF ❌'}\n"
             f"  • Loops: {len(automation.loops.active)}\n\n"
-            "Use `/menu` or type the bot username inline to open settings."
+            + (
+                "Main account is not connected. Use the button below to create its session."
+                if keyboard is not None else
+                "Use `/menu` or type the bot username inline to open settings."
+            ),
+            reply_markup=keyboard,
         )
 
     @command_router.message(Command("go"))
@@ -406,7 +488,28 @@ async def _start_bot(automation):
     
     register_callback_handlers(_dispatcher)
     _register_main_reply_bridge(automation)
+    flush_alerts = getattr(automation, "flush_pending_session_health_alerts", None)
+    if flush_alerts is not None:
+        await flush_alerts()
     await _finish_update_restart(automation)
+
+    main_client = getattr(automation, "main_client", None)
+    main_online = bool(
+        main_client is not None
+        and main_client.is_connected()
+        and getattr(automation, "main_available", False)
+    )
+    if not main_online and _admin_user_id is not None:
+        try:
+            await _send_main_bootstrap_prompt(_admin_user_id, automation)
+            logger.info(
+                "[CLONE-MGR] Sent automatic Main-session setup prompt to admin"
+            )
+        except Exception:
+            logger.warning(
+                "[CLONE-MGR] Could not send automatic Main-session setup prompt",
+                exc_info=True,
+            )
 
     logger.info("[CLONE-MGR] Starting aiogram polling")
     try:

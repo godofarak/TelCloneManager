@@ -5,7 +5,7 @@ Standalone bot runner.
 Runs the Telegram bot as an independent process.
 """
 
-__TCM_FILE_HASH__ = "bot_runner00002"
+__TCM_FILE_HASH__ = "bot_runner00004"
 
 import os
 import sys
@@ -56,7 +56,6 @@ _auto_install()
 
 
 import asyncio
-import json
 import logging
 from typing import List, Optional
 
@@ -69,11 +68,6 @@ from logger_setup import setup_logging
 from session_loader import discover_sessions
 from loop_manager import LoopRegistry
 from handlers import register_all_handlers
-from web import (
-    set_automation as set_web_automation,
-    run_web_server,
-    setup_web_logging,
-)
 from admin_api import (
     set_automation as set_api_automation,
     run_admin_api,
@@ -99,42 +93,6 @@ file_handler.setFormatter(
 )
 file_handler.setLevel(logging.INFO)
 logging.getLogger().addHandler(file_handler)
-
-
-
-
-
-
-STATUS_FILE = os.path.join(BASE_DIR, "bot_status.json")
-
-
-def write_status(bot):
-    """Write current bot status to shared JSON file for dashboard."""
-    try:
-        data = {
-            "mirror_mode": bot.mirror_mode,
-            "clones": [
-                {
-                    "index": i + 1,
-                    "name": name,
-                    "online": client.is_connected(),
-                    "username": None,
-                }
-                for i, (client, name) in enumerate(
-                    zip(bot.clone_clients, bot.clone_names)
-                )
-            ],
-            "loops": [
-                {"chat_id": cid, "text": txt}
-                for key in bot.loops.active.keys()
-                for cid, txt in [key[:2]]
-            ],
-            "admin_id": bot._admin_user_id,
-        }
-        with open(STATUS_FILE, "w", encoding="utf-8") as f:
-            json.dump(data, f)
-    except Exception as e:
-        logger.error(f"[STATUS] Write failed: {e}")
 
 
 
@@ -249,15 +207,6 @@ class TelegramAutomation:
             and event.sender_id == self._admin_user_id
         )
 
-    async def status_writer_loop(self):
-        """Periodically write status to shared file for the dashboard."""
-        while True:
-            try:
-                write_status(self)
-            except Exception as e:
-                logger.error(f"[STATUS] Loop error: {e}")
-            await asyncio.sleep(5)
-
     async def _resume_after_startup(self):
         """Resume interrupted loops, sequential sends, and hunt-clicks."""
         await asyncio.sleep(3)
@@ -286,15 +235,6 @@ class TelegramAutomation:
     async def run(self):
         await self.initialize()
 
-        
-        try:
-            setup_web_logging()
-            set_web_automation(self)
-            run_web_server(host="0.0.0.0", port=1500)
-            logger.info("[WEB] ✓ Public dashboard on http://0.0.0.0:1500")
-        except Exception as e:
-            logger.error(f"[WEB] Failed to start dashboard: {e}")
-
         try:
             set_api_automation(self)
             run_admin_api()
@@ -313,7 +253,6 @@ class TelegramAutomation:
         except Exception as e:
             logger.error(f"[STATE] Init failed: {e}")
 
-        asyncio.create_task(self.status_writer_loop())
         asyncio.create_task(self._resume_after_startup())
 
         await self.main_client.run_until_disconnected()

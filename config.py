@@ -1,5 +1,5 @@
 
-__TCM_FILE_HASH__ = "config00001"
+__TCM_FILE_HASH__ = "config00005"
 
 import os
 import sys
@@ -61,17 +61,13 @@ BUTTON_CLICK_TIMEOUT: int   = _get_int("BUTTON_CLICK_TIMEOUT", 30)
 AUTO_DELETE_DELAY:    float = _get_float("AUTO_DELETE_DELAY", 1.0)
 
 
-WEB_PASSWORD:   str = _get_str("WEB_PASSWORD")
-WEB_SECRET_KEY: str = _get_str("WEB_SECRET_KEY")
-
-
-MUSIC_DIR: str = _get_str("MUSIC_DIR", "./music")
-
-
 ADMIN_API_HOST:  str = _get_str("ADMIN_API_HOST", "127.0.0.1")
 ADMIN_API_PORT:  int = _get_int("ADMIN_API_PORT", 1600)
 ADMIN_API_TOKEN: str = _get_str("ADMIN_API_TOKEN")
 
 
-CLONE_MANAGER_BOT_TOKEN:    str = _get_str("CLONE_MANAGER_BOT_TOKEN")
+CLONE_MANAGER_BOT_TOKEN: str = _get_str(
+    "BOT_TOKEN", _get_str("CLONE_MANAGER_BOT_TOKEN")
+)
+MAIN_USER_ID: int | None = _get_optional_int("MAIN_USER_ID")
 CLONE_MANAGER_BOT_USERNAME: str = _get_str("CLONE_MANAGER_BOT_USERNAME")

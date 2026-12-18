@@ -1,6 +1,6 @@
 """Status menu — active loops and mirror state."""
 
-__TCM_FILE_HASH__ = "clone_settings__menus__status_menu00002"
+__TCM_FILE_HASH__ = "clone_settings__menus__status_menu00003"
 
 
 from ..utils.keyboards import make_inline_keyboard

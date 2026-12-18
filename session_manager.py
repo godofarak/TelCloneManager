@@ -10,7 +10,7 @@ Handles:
   - Slot management (reuse deleted numbers)
 """
 
-__TCM_FILE_HASH__ = "session_manager00001"
+__TCM_FILE_HASH__ = "session_manager00006"
 
 
 import os
@@ -312,16 +312,45 @@ def _session_info_path(name: str) -> str:
     return os.path.join(SESSION_INFO_DIR, f"{name}.json")
 
 
-def save_session_info(name: str, phone: str, session_type: str):
+def save_session_info(
+    name: str,
+    phone: str,
+    session_type: str,
+    user_id: Optional[int] = None,
+):
     """Persist the phone returned by Telegram for one session."""
     _ensure_dirs()
     path = _session_info_path(name)
-    payload = {"phone": normalize_phone(phone)}
+    payload = {}
+    if os.path.isfile(path):
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                previous = json.load(handle)
+            if not phone and previous.get("phone"):
+                payload["phone"] = previous["phone"]
+            if user_id is None and previous.get("user_id") is not None:
+                payload["user_id"] = previous["user_id"]
+        except (OSError, ValueError, AttributeError):
+            pass
+    if phone:
+        payload["phone"] = normalize_phone(phone)
+    if user_id is not None:
+        payload["user_id"] = int(user_id)
     try:
         with open(path, "w", encoding="utf-8") as handle:
             json.dump(payload, handle, ensure_ascii=False, indent=2)
     except OSError as exc:
         logger.error("[SESSION] Cannot save %s: %s", path, exc)
+
+
+def get_session_info(name: str) -> Dict:
+    """Read non-secret metadata associated with a session file."""
+    try:
+        with open(_session_info_path(name), "r", encoding="utf-8") as handle:
+            value = json.load(handle)
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 
 def delete_session_info(name: str):
@@ -347,9 +376,47 @@ def normalize_phone(phone: str) -> str:
 
 def is_phone_used(phone: str) -> Optional[Dict]:
     """Check if a phone is already registered. Returns info dict or None."""
+    prune_stale_phone_registry()
     state = load_state()
     normalized = normalize_phone(phone)
     return state.get("used_phones", {}).get(normalized)
+
+
+def prune_stale_phone_registry() -> int:
+    """Drop phone entries and info files whose session file no longer exists."""
+    state = load_state()
+    phones = state.get("used_phones", {})
+    stale_phones = []
+    stale_names = set()
+    for phone, info in phones.items():
+        name = str(info.get("name", "")).strip()
+        if not name:
+            stale_phones.append(phone)
+            continue
+        session_exists = any(
+            os.path.isfile(os.path.join(directory, f"{name}.session"))
+            for directory in (SESSIONS_DIR, PENDING_DIR)
+        )
+        if not session_exists:
+            stale_phones.append(phone)
+            stale_names.add(name)
+
+    if not stale_phones:
+        return 0
+    for phone in stale_phones:
+        phones.pop(phone, None)
+    save_state(state)
+    for name in stale_names:
+        if not any(
+            os.path.isfile(os.path.join(directory, f"{name}.session"))
+            for directory in (SESSIONS_DIR, PENDING_DIR)
+        ):
+            delete_session_info(name)
+    logger.info(
+        "[PHONE-REG] Removed %s stale phone registration(s)",
+        len(stale_phones),
+    )
+    return len(stale_phones)
 
 
 def register_phone(phone: str, name: str, session_type: str):
@@ -388,6 +455,7 @@ def unregister_phone_by_name(name: str):
 
 def get_used_phones() -> Dict[str, Dict]:
     """Get all registered phones."""
+    prune_stale_phone_registry()
     state = load_state()
     return state.get("used_phones", {})
 
@@ -1018,6 +1086,7 @@ def _get_pending_creation(session_id: str) -> Optional[Dict]:
 async def start_session_creation(
     session_type: str,
     phone: str,
+    target_name: Optional[str] = None,
 ) -> Dict:
     """Step 1: Send phone → Telegram sends OTP."""
     _ensure_dirs()
@@ -1025,13 +1094,28 @@ async def start_session_creation(
     if session_type not in ("main", "clone"):
         return {"success": False, "message": "Invalid session type"}
 
+    if not API_ID or not API_HASH:
+        return {
+            "success": False,
+            "message": (
+                "Telegram API credentials are missing. Configure API_ID and "
+                "API_HASH, then restart the application."
+            ),
+        }
+
     normalized = normalize_phone(phone)
 
     
     
     
+    if target_name and (
+        session_type != "clone"
+        or not re.fullmatch(r"Clone\d+", str(target_name))
+    ):
+        return {"success": False, "message": "Invalid replacement session name"}
+
     existing = is_phone_used(normalized)
-    if existing:
+    if existing and (not target_name or existing.get("name") != target_name):
         return {
             "success": False,
             "message": (
@@ -1051,8 +1135,11 @@ async def start_session_creation(
             file_path = os.path.join(PENDING_DIR, f"{name}.session")
         display_name = name
     else:
-        name = get_next_clone_name()
-        file_path = os.path.join(SESSIONS_DIR, f"{name}.session")
+        name = target_name or get_next_clone_name()
+        if target_name:
+            file_path = os.path.join(PENDING_DIR, f"{name}_replacement.session")
+        else:
+            file_path = os.path.join(SESSIONS_DIR, f"{name}.session")
         display_name = name
 
     device = get_random_samsung_device()
@@ -1132,6 +1219,7 @@ async def start_session_creation(
         "phone": normalized,
         "type": session_type,
         "name": display_name,
+        "target_name": target_name,
         "file_path": file_path,
         "session_path_no_ext": session_path_no_ext,
         "phone_code_hash": sent.phone_code_hash,
@@ -1228,8 +1316,39 @@ async def complete_session_creation(
     except Exception:
         pass
 
+    if pending.get("target_name"):
+        destination = os.path.join(
+            SESSIONS_DIR, f"{pending['target_name']}.session"
+        )
+        try:
+            sidecars = ("-journal", "-wal", "-shm")
+            for suffix in sidecars:
+                try:
+                    os.remove(destination + suffix)
+                except FileNotFoundError:
+                    pass
+            os.replace(pending["file_path"], destination)
+            for suffix in sidecars:
+                source_sidecar = pending["file_path"] + suffix
+                if os.path.exists(source_sidecar):
+                    os.replace(source_sidecar, destination + suffix)
+        except OSError as exc:
+            _cleanup_pending_files(pending)
+            _pop_pending_creation(session_id)
+            return {
+                "success": False,
+                "message": f"Could not replace expired session file: {exc}",
+            }
+
     server_phone = info.get("phone") or pending["phone"]
-    save_session_info(pending["name"], server_phone, pending["type"])
+    if pending.get("target_name"):
+        unregister_phone_by_name(pending["target_name"])
+    save_session_info(
+        pending["name"],
+        server_phone,
+        pending["type"],
+        user_id=info.get("id"),
+    )
     register_phone(server_phone, pending["name"], pending["type"])
     _pop_pending_creation(session_id)
 
@@ -1244,6 +1363,7 @@ async def complete_session_creation(
         "info": info,
         "name": pending["name"],
         "type": pending["type"],
+        "replaced": bool(pending.get("target_name")),
         "twofa_result": twofa_result,
     }
 
@@ -1288,10 +1408,14 @@ def delete_session(name: str, session_type: str) -> Dict:
     for path in paths:
         if os.path.exists(path):
             try:
-                os.remove(path)
-                journal = path + "-journal"
-                if os.path.exists(journal):
-                    os.remove(journal)
+                for candidate in (
+                    path,
+                    path + "-journal",
+                    path + "-wal",
+                    path + "-shm",
+                ):
+                    if os.path.exists(candidate):
+                        os.remove(candidate)
                 deleted = True
                 logger.info(f"[SESSION] Deleted: {path}")
             except Exception as e:
@@ -1301,6 +1425,7 @@ def delete_session(name: str, session_type: str) -> Dict:
         return {"success": False, "message": f"Session '{name}' not found"}
 
     unregister_phone_by_name(name)
+    delete_session_info(name)
     return {"success": True, "message": f"Deleted '{name}'"}
 
 

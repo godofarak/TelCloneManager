@@ -1,6 +1,6 @@
 """Inline query handlers for the aiogram Clone Manager bot."""
 
-__TCM_FILE_HASH__ = "clone_settings__inline_handler00001"
+__TCM_FILE_HASH__ = "clone_settings__inline_handler00002"
 
 
 import logging

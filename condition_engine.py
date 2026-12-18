@@ -10,7 +10,7 @@ Supports patterns like:
     if any X=Y                        → check if ANY line has two equal numbers
 """
 
-__TCM_FILE_HASH__ = "condition_engine00001"
+__TCM_FILE_HASH__ = "condition_engine00002"
 
 
 import re

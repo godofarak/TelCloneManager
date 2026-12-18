@@ -10,7 +10,7 @@ Handler for direct click commands:
   -n flag: auto-delete command message
 """
 
-__TCM_FILE_HASH__ = "handlers__direct_click_handler00001"
+__TCM_FILE_HASH__ = "handlers__direct_click_handler00002"
 
 
 import asyncio

@@ -1,6 +1,6 @@
 """Show groups and channels shared by Main and all clones."""
 
-__TCM_FILE_HASH__ = "handlers__all_handler00001"
+__TCM_FILE_HASH__ = "handlers__all_handler00002"
 
 
 import asyncio

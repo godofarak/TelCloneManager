@@ -1,6 +1,6 @@
 """Telethon commands for granting and revoking Normal Mode menu access."""
 
-__TCM_FILE_HASH__ = "handlers__access_handler00001"
+__TCM_FILE_HASH__ = "handlers__access_handler00002"
 
 
 import logging

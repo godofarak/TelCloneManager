@@ -1,6 +1,6 @@
 """Persistent button disappearance click commands."""
 
-__TCM_FILE_HASH__ = "handlers__dclick_handler00001"
+__TCM_FILE_HASH__ = "handlers__dclick_handler00002"
 
 
 import asyncio

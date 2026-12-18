@@ -3,8 +3,7 @@
 """
 Telegram bot runner — direct execution with state persistence.
 Runs the Telegram bot with Telethon + starts:
-  - Public web dashboard (port 1500) — limited view + music player
-  - Internal admin API (localhost:1600) — full control via CLI client
+  - Internal admin API (localhost:1600)
   - Clone Manager bot — inline settings bot via BotFather
 
 Features:
@@ -15,13 +14,19 @@ Features:
   - Graceful shutdown
 """
 
-__TCM_FILE_HASH__ = "main00001"
+__TCM_FILE_HASH__ = "main00020"
 
 import os
 import sys
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BASE_DIR)
+
+from first_run_setup import (
+    ensure_dotenv,
+)
+
+ensure_dotenv()
 
 from progress_bar import configure_progress_bar
 
@@ -56,6 +61,17 @@ def _load_dotenv():
 _load_dotenv()
 
 
+from first_run_setup import (
+    run_first_run_setup,
+    start_loading_animation,
+    stop_loading_animation,
+)
+
+if __name__ == "__main__":
+    if run_first_run_setup():
+        start_loading_animation()
+
+
 
 
 
@@ -64,6 +80,7 @@ import asyncio
 import logging
 import glob
 import re
+import time
 import subprocess
 import threading
 from typing import List, Optional
@@ -81,6 +98,7 @@ from telethon.errors import (
 
 from config import (
     API_ID, API_HASH,
+    MAIN_USER_ID,
     SESSIONS_DIR,
     MAIN_SESSION_NAME,
     BRIDGE_GROUP,
@@ -91,11 +109,6 @@ from logger_setup import setup_logging, print_banner, print_status_box
 from colors import C
 from loop_manager import LoopRegistry
 from handlers import register_all_handlers
-from web import (
-    set_automation as set_web_automation,
-    run_web_server,
-    setup_web_logging,
-)
 from admin_api import (
     set_automation as set_api_automation,
     run_admin_api,
@@ -120,48 +133,63 @@ DEAD_SESSION_ERRORS = (
     UnauthorizedError,
 )
 
-
-def _delete_failed_clone_files(session_path):
-    """Delete a clone session and its metadata after a confirmed fatal error."""
-    session_file = (
-        session_path
-        if session_path.endswith(".session")
-        else session_path + ".session"
-    )
-    for path in (
-        session_file,
-        session_file + "-journal",
-        os.path.splitext(session_file)[0] + ".json",
-    ):
-        try:
-            if os.path.exists(path):
-                os.remove(path)
-        except OSError as exc:
-            logger.error("[SESSION] Could not delete %s: %s", path, exc)
+TELEGRAM_PROBE_HOST = "api.telegram.org"
+TELEGRAM_PROBE_PORT = 443
+TELEGRAM_PROBE_TIMEOUT = 3.0
+TELEGRAM_MAX_LATENCY_MS = 1000
+TELEGRAM_RETRY_INTERVAL_SECONDS = 60
 
 
-async def _notify_failed_clone(main_client, clone_name, reason):
-    """Notify the administrator after a confirmed fatal clone error."""
-    text = (
-        f"⚠️ Clone session {clone_name} is no longer valid "
-        f"({reason}) and was removed automatically.\n\n"
-        "Open 🔧Session Settings⚙ to review and recreate the session."
+async def _telegram_latency_ms():
+    """Return TCP connect latency to Telegram, or None when unavailable/slow."""
+    writer = None
+    started = time.monotonic()
+    try:
+                                                                             
+        _, writer = await asyncio.wait_for(
+            asyncio.open_connection(TELEGRAM_PROBE_HOST, TELEGRAM_PROBE_PORT),
+            timeout=TELEGRAM_PROBE_TIMEOUT,
+        )
+        latency_ms = (time.monotonic() - started) * 1000
+        return latency_ms if latency_ms < TELEGRAM_MAX_LATENCY_MS else None
+    except (OSError, asyncio.TimeoutError):
+        return None
+    finally:
+        if writer is not None:
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except OSError:
+                pass
+
+
+async def _send_saved_messages_probe(client):
+    """Verify that the authorized account can perform an authenticated RPC."""
+    message = await client.send_message(
+        "me", f"TelCloneManager session check {os.urandom(6).hex()}"
     )
     try:
-        admin_id = getattr(main_client, "_self_id", None)
-        if main_client is not None and admin_id is not None:
-            await main_client.send_message(admin_id, text)
-            return
+        await client.delete_messages("me", [message.id])
     except Exception:
-        logger.debug("[SESSION] Main notification failed", exc_info=True)
-    try:
-        from clone_settings.bot_core import get_bot_client, get_admin_user_id
-        bot = get_bot_client()
-        admin_id = get_admin_user_id()
-        if bot is not None and admin_id is not None:
-            await bot.send_message(admin_id, text)
-    except Exception:
-        logger.debug("[SESSION] Bot notification failed", exc_info=True)
+        logger.debug("Could not remove the Saved Messages health-check message")
+
+
+def _is_transient_telegram_error(exc):
+    """Recognize transport/server failures that must not invalidate a session."""
+    if isinstance(exc, (OSError, ConnectionError, asyncio.TimeoutError)):
+        return True
+    error_name = type(exc).__name__.lower()
+    return any(
+        marker in error_name
+        for marker in (
+            "timeout", "connection", "server", "rpccallfail", "interdc",
+        )
+    )
+
+
+async def _notify_failed_clone(automation, clone_name, reason):
+    """Queue a clone health alert for delivery through the manager bot."""
+    await automation.notify_clone_session_issue(clone_name, reason)
 
 
 
@@ -277,6 +305,8 @@ class TelegramAutomation:
         self._event_loop = None
         self._repairing = False
         self._repair_main_task = None
+        self._main_recovery_task = None
+        self._main_recovery_lock = asyncio.Lock()
         self._source_restart_requested = False
         self._telethon_state_lock = asyncio.Lock()
         self._telethon_task = None
@@ -284,10 +314,132 @@ class TelegramAutomation:
 
         
         self._shutdown_requested = False
+        self._shutdown_event = asyncio.Event()
+        self._shutdown_started = False
+        self._shutdown_complete_event = asyncio.Event()
+        self._terminal_controls = None
 
         
         self._temp_main_active = False
         self._temp_main_user_id = None
+        self._session_health_alerted = set()
+        self._pending_session_health_alerts = {}
+        self._session_health_monitor_task = None
+        self._clone_preflight_complete = False
+
+    async def notify_clone_session_issue(self, clone_name, reason):
+        """Notify the administrator through the bot token, once per clone."""
+        name = os.path.splitext(os.path.basename(str(clone_name)))[0]
+        if not name:
+            return
+        if name in self._session_health_alerted:
+            return
+        self._session_health_alerted.add(name)
+        self._pending_session_health_alerts[name] = str(reason)
+        await self.flush_pending_session_health_alerts()
+
+    async def flush_pending_session_health_alerts(self):
+        if not self._pending_session_health_alerts:
+            return
+        try:
+            from clone_settings.bot_core import get_bot_client, get_admin_user_id
+            from clone_settings.utils.keyboards import make_inline_keyboard
+
+            bot = get_bot_client()
+            admin_id = get_admin_user_id() or MAIN_USER_ID
+            if bot is None or admin_id is None:
+                return
+            for name, reason in list(self._pending_session_health_alerts.items()):
+                keyboard = make_inline_keyboard([
+                    [("Recreate session", f"session:health:recreate:{name}")],
+                    [("Delete and repair sessions", f"session:health:repair:{name}")],
+                ])
+                await bot.send_message(
+                    int(admin_id),
+                    f"Clone session {name} is unauthorized or unhealthy.\n"
+                    f"Status: {reason}\n\n"
+                    "Choose an option to recreate this session or repair sessions.",
+                    reply_markup=keyboard,
+                )
+                self._pending_session_health_alerts.pop(name, None)
+        except Exception:
+            logger.warning(
+                "[SESSION] Could not deliver clone health alert through bot; "
+                "it remains queued",
+                exc_info=True,
+            )
+
+    async def _monitor_clone_sessions(self):
+        """Revalidate each active clone periodically and alert on failures."""
+        while not self._shutdown_requested:
+            try:
+                await asyncio.sleep(300)
+                latency_ms = await _telegram_latency_ms()
+                if latency_ms is None:
+                    logger.info(
+                        "[SESSION-HEALTH] Skipping checks: Telegram is unreachable "
+                        "or TCP latency is at least 1000 ms"
+                    )
+                    continue
+                for name, client in list(zip(self.clone_names, self.clone_clients)):
+                    session_key = os.path.splitext(os.path.basename(name))[0]
+                    try:
+                        if not client.is_connected():
+                            await client.connect()
+                        if not await client.is_user_authorized():
+                            raise UnauthorizedError("session is not authorized")
+                        user = await client.get_me()
+                        await _send_saved_messages_probe(client)
+                        from session_manager import get_session_info, save_session_info
+                        info = get_session_info(session_key)
+                        expected_id = info.get("user_id")
+                        if expected_id is not None and int(expected_id) != int(user.id):
+                            raise RuntimeError(
+                                f"account ID mismatch (saved {expected_id}, got {user.id})"
+                            )
+                        save_session_info(
+                            session_key,
+                            info.get("phone") or getattr(user, "phone", "") or "",
+                            "clone",
+                            user_id=user.id,
+                        )
+                        if session_key in self._session_health_alerted:
+                            self._session_health_alerted.discard(session_key)
+                            self._pending_session_health_alerts.pop(
+                                session_key, None
+                            )
+                            logger.info(
+                                "[SESSION-HEALTH] %s recovered; alert cleared",
+                                session_key,
+                            )
+                        logger.debug(
+                            "[SESSION-HEALTH] %s reachable (user ID %s)",
+                            name,
+                            user.id,
+                        )
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as exc:
+                        logger.warning(
+                            "[SESSION-HEALTH] %s check failed: %s: %s",
+                            name,
+                            type(exc).__name__,
+                            exc,
+                        )
+                                                                                  
+                                                      
+                        if (
+                            not _is_transient_telegram_error(exc)
+                            and await _telegram_latency_ms() is not None
+                        ):
+                            await self.notify_clone_session_issue(
+                                name, f"{type(exc).__name__}: {exc}"
+                            )
+                await self.flush_pending_session_health_alerts()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("[SESSION-HEALTH] Monitor iteration failed")
 
     
     
@@ -330,16 +482,139 @@ class TelegramAutomation:
         logger.info("[RELOAD] Reload requested")
         return {"success": True, "message": "Reload triggered. Wait 5-10s."}
 
+    def request_main_recovery(self):
+        """Attach a newly created Main session without reloading clones or loops."""
+        loop = self._event_loop
+        if loop is None or loop.is_closed():
+            return {"success": False, "message": "Application loop unavailable"}
+        loop.call_soon_threadsafe(self._schedule_main_recovery)
+        return {"success": True, "message": "Main reconnect scheduled"}
+
+    def _schedule_main_recovery(self):
+        if (
+            self._main_recovery_task is not None
+            and not self._main_recovery_task.done()
+        ):
+            return
+        self._main_recovery_task = asyncio.create_task(
+            self._recover_main_session(),
+            name="main-session-recovery",
+        )
+
+    async def _recover_main_session(self):
+        async with self._main_recovery_lock:
+            client = None
+            try:
+                existing = self.main_client
+                if existing is not None and existing.is_connected():
+                    try:
+                        await existing.get_me()
+                        self.main_available = True
+                        self.bot_running = True
+                        return True
+                    except Exception:
+                        await self._safe_disconnect_main()
+
+                main_path, _ = safe_discover_sessions()
+                if main_path is None:
+                    from commander_manager import active_name, path_for
+                    active = active_name()
+                    candidate = path_for(active) if active else None
+                    if candidate is not None and os.path.isfile(candidate):
+                        main_path = str(candidate)
+                        if main_path.endswith(".session"):
+                            main_path = main_path[:-len(".session")]
+                if main_path is None:
+                    raise FileNotFoundError("Main session file was not found")
+
+                client = TelegramClient(main_path, API_ID, API_HASH)
+                await client.connect()
+                if not await client.is_user_authorized():
+                    raise RuntimeError("Main session is not authorized")
+                me = await client.get_me()
+
+                self.main_client = client
+                self.main_available = True
+                await self._resolve_admin_id()
+                from commander_manager import active_name, register_identity
+                register_identity(active_name() or MAIN_SESSION_NAME, me.id)
+                register_all_handlers(self)
+                self.bot_running = True
+
+                if (
+                    self._repair_main_task is None
+                    or self._repair_main_task.done()
+                ):
+                    self._repair_main_task = asyncio.create_task(
+                        self._run_main_forever(),
+                        name="main-session-runner",
+                    )
+                logger.info(
+                    "[MAIN] Reconnected session for %s (ID=%s); clone loops remain active",
+                    me.first_name,
+                    me.id,
+                )
+                await self._notify_main_recovery(
+                    "✅ Main account is connected and ready.",
+                    delete_after=5,
+                )
+                return True
+            except Exception as exc:
+                if client is not None:
+                    try:
+                        await client.disconnect()
+                    except Exception:
+                        pass
+                if self.main_client is client:
+                    self.main_client = None
+                self.main_available = False
+                self.bot_running = False
+                logger.error(
+                    "[MAIN] Could not attach the new session: %s",
+                    exc,
+                    exc_info=True,
+                )
+                await self._notify_main_recovery(
+                    "❌ Main session was created, but could not connect. "
+                    "The bot is still running; you can retry session setup."
+                )
+                return False
+
+    async def _notify_main_recovery(self, text, delete_after=None):
+        try:
+            from clone_settings.bot_core import get_bot_client
+            bot = get_bot_client()
+            recipient = MAIN_USER_ID or self._admin_user_id
+            if bot is not None and recipient is not None:
+                sent = await bot.send_message(int(recipient), text)
+                if delete_after is not None:
+                    await asyncio.sleep(delete_after)
+                    try:
+                        await bot.delete_message(
+                            chat_id=int(recipient),
+                            message_id=sent.message_id,
+                        )
+                    except Exception:
+                        logger.debug(
+                            "[MAIN] Could not delete recovery notice",
+                            exc_info=True,
+                        )
+        except Exception:
+            logger.debug("[MAIN] Could not send recovery status", exc_info=True)
+
     def request_shutdown(self):
         if self._shutdown_requested:
             return {"success": False, "message": "Shutdown already in progress"}
         self._shutdown_requested = True
         logger.info("[SHUTDOWN] Update shutdown requested")
         if self._event_loop is not None:
-            self._event_loop.call_soon_threadsafe(
-                lambda: asyncio.create_task(self.shutdown())
-            )
+            self._event_loop.call_soon_threadsafe(self._begin_shutdown)
         return {"success": True, "message": "Shutdown requested"}
+
+    def _begin_shutdown(self):
+        """Wake the main run loop and start the one shutdown operation."""
+        self._shutdown_event.set()
+        asyncio.create_task(self.shutdown())
 
     def telethon_status(self):
         connected = bool(
@@ -492,7 +767,9 @@ class TelegramAutomation:
         except Exception as exc:
             return {"success": False, "message": str(exc)}
 
-    async def repair_clone_sessions_from_manager(self, progress_callback=None):
+    async def repair_clone_sessions_from_manager(
+        self, progress_callback=None, delete_clone_name=None
+    ):
         """Repair clone files after closing their active Telethon clients."""
         async with self._reload_lock:
             if self._repairing:
@@ -527,6 +804,16 @@ class TelegramAutomation:
                 self.commander_clients = {}
                 self.clone_clients = []
                 self.clone_names = []
+
+                delete_name = delete_clone_name
+                if delete_name:
+                    from session_manager import delete_session
+                    deleted = delete_session(delete_name, "clone")
+                    if deleted.get("success"):
+                        self._session_health_alerted.discard(delete_name)
+                        self._pending_session_health_alerts.pop(delete_name, None)
+                    elif "not found" not in deleted.get("message", "").lower():
+                        return deleted
 
                 from session_manager import repair_clone_sessions
                 report = await repair_clone_sessions(
@@ -691,6 +978,7 @@ class TelegramAutomation:
             self.main_available = False
             self.startup_error = None
 
+            reload_succeeded = False
             try:
                 success = await self.initialize()
 
@@ -699,6 +987,7 @@ class TelegramAutomation:
                         register_all_handlers(self)
                         logger.info("[RELOAD] ✓ Handlers re-registered")
                         self.bot_running = True
+                        reload_succeeded = True
 
                         asyncio.create_task(self._resume_after_startup())
                         asyncio.create_task(self._run_main_forever())
@@ -714,7 +1003,8 @@ class TelegramAutomation:
                 else:
                     logger.error("[RELOAD] ✗ Reload failed")
             finally:
-                self._clear_reload_requested()
+                if reload_succeeded:
+                    self._clear_reload_requested()
 
     async def _run_main_forever(self):
         try:
@@ -735,6 +1025,30 @@ class TelegramAutomation:
         while True:
             try:
                 if self._reload_requested and not self._reload_lock.locked():
+                                                                            
+                                                                               
+                    latency_ms = await _telegram_latency_ms()
+                    if latency_ms is None:
+                        logger.warning(
+                            "[NETWORK] Telegram unavailable or latency is "
+                            "at least 1000 ms; retrying in 60 seconds"
+                        )
+                        controls = self._terminal_controls
+                        for remaining in range(
+                            TELEGRAM_RETRY_INTERVAL_SECONDS, 0, -1
+                        ):
+                            if self._shutdown_requested:
+                                return
+                            if controls is not None:
+                                controls.set_network_status(
+                                    f"Telegram unavailable; retry in {remaining}s"
+                                )
+                            await asyncio.sleep(1)
+                        if controls is not None:
+                            controls.set_network_status("")
+                        continue
+                    if self._terminal_controls is not None:
+                        self._terminal_controls.set_network_status("")
                     await self._do_reload()
                 await asyncio.sleep(1)
             except asyncio.CancelledError:
@@ -747,9 +1061,79 @@ class TelegramAutomation:
     
     
 
+    async def _preflight_clone_sessions(self, clone_paths):
+        """Check every CloneN session even when Main cannot start."""
+        if self._clone_preflight_complete:
+            return
+        from session_manager import get_session_info, save_session_info
+
+        for path in clone_paths:
+            if await _telegram_latency_ms() is None:
+                logger.info(
+                    "[SESSION-HEALTH] Startup checks paused: Telegram is "
+                    "unreachable or TCP latency is at least 1000 ms"
+                )
+                return
+            name = os.path.splitext(os.path.basename(path))[0]
+            if not re.fullmatch(r"Clone\d+", name):
+                continue
+            client = None
+            try:
+                client = TelegramClient(path, API_ID, API_HASH)
+                await client.connect()
+                if not await client.is_user_authorized():
+                    raise UnauthorizedError("session is not authorized")
+                user = await client.get_me()
+                await _send_saved_messages_probe(client)
+                info = get_session_info(name)
+                expected_id = info.get("user_id")
+                if expected_id is not None and int(expected_id) != int(user.id):
+                    raise RuntimeError(
+                        f"account ID mismatch (saved {expected_id}, got {user.id})"
+                    )
+                save_session_info(
+                    name,
+                    info.get("phone") or getattr(user, "phone", "") or "",
+                    "clone",
+                    user_id=user.id,
+                )
+                logger.info(
+                    "[SESSION-HEALTH] Startup check passed for %s (user ID %s)",
+                    name,
+                    user.id,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "[SESSION-HEALTH] Startup check failed for %s: %s: %s",
+                    name,
+                    type(exc).__name__,
+                    exc,
+                )
+                if (
+                    not _is_transient_telegram_error(exc)
+                    and await _telegram_latency_ms() is not None
+                ):
+                    await self.notify_clone_session_issue(
+                        name, f"{type(exc).__name__}: {exc}"
+                    )
+            finally:
+                if client is not None:
+                    try:
+                        await client.disconnect()
+                    except Exception:
+                        pass
+        self._clone_preflight_complete = True
+
     async def initialize(self):
-        
-        
+        latency_ms = await _telegram_latency_ms()
+        if latency_ms is None:
+            logger.warning(
+                "[STARTUP] Telegram latency probe failed or reached 1000 ms; "
+                "continuing Main session connection and deferring clone checks"
+            )
+        else:
+            logger.info("[STARTUP] Telegram TCP latency: %.0f ms", latency_ms)
+
         try:
             from session_manager import REPAIR_STATE_FILE, repair_clone_sessions
             if os.path.isfile(REPAIR_STATE_FILE):
@@ -763,10 +1147,8 @@ class TelegramAutomation:
         main_path, clone_paths = safe_discover_sessions()
 
         if main_path is None:
-            self.startup_error = (
-                "No Main session found. Create one via CLI: "
-                "python cli_client.py"
-            )
+            await self._preflight_clone_sessions(clone_paths)
+            self.startup_error = "No Main session found."
             logger.error(f"[MAIN] ✗ {self.startup_error}")
             return False
 
@@ -805,6 +1187,7 @@ class TelegramAutomation:
                         )
                     else:
                         await self._safe_disconnect_main()
+                        await self._preflight_clone_sessions(clone_paths)
                         self.startup_error = (
                             "main_commander.session and legacy Main.session "
                             "are not authorized. Recreate the commander session."
@@ -812,6 +1195,7 @@ class TelegramAutomation:
                         logger.error(f"[MAIN] ✗ {self.startup_error}")
                         return False
                 else:
+                    await self._preflight_clone_sessions(clone_paths)
                     self.startup_error = (
                         "Main session not authorized. Recreate via CLI."
                     )
@@ -819,6 +1203,24 @@ class TelegramAutomation:
                     return False
 
             main_me = await self.main_client.get_me()
+            from session_manager import get_session_info, save_session_info
+            main_session_name = os.path.splitext(os.path.basename(main_path))[0]
+            saved_main_info = get_session_info(main_session_name)
+            saved_main_id = saved_main_info.get("user_id")
+            if saved_main_id is not None and int(saved_main_id) != int(main_me.id):
+                await self._preflight_clone_sessions(clone_paths)
+                self.startup_error = (
+                    f"Main session identity mismatch for {main_session_name}"
+                )
+                logger.error("[MAIN] ✗ %s", self.startup_error)
+                await self._safe_disconnect_main()
+                return False
+            save_session_info(
+                main_session_name,
+                saved_main_info.get("phone") or getattr(main_me, "phone", "") or "",
+                "main",
+                user_id=main_me.id,
+            )
             logger.info(
                 f"[MAIN] ✓ Connected: {main_me.first_name} "
                 f"(@{main_me.username}, ID={main_me.id})"
@@ -826,6 +1228,7 @@ class TelegramAutomation:
             self.main_available = True
 
         except DEAD_SESSION_ERRORS as e:
+            await self._preflight_clone_sessions(clone_paths)
             self.startup_error = (
                 f"Main session DEAD ({type(e).__name__})."
             )
@@ -834,6 +1237,7 @@ class TelegramAutomation:
             return False
 
         except Exception as e:
+            await self._preflight_clone_sessions(clone_paths)
             self.startup_error = (
                 f"Main connection failed: {type(e).__name__}: {e}"
             )
@@ -869,7 +1273,13 @@ class TelegramAutomation:
             logger.debug("[BRIDGE-JOIN] [Main] Already processed for this invite")
 
         
-        for cp in clone_paths:
+        clone_probe_ms = await _telegram_latency_ms() if clone_paths else 0
+        if clone_paths and clone_probe_ms is None:
+            logger.info(
+                "[CLONE] Startup checks deferred: Telegram latency probe failed "
+                "or reached 1000 ms"
+            )
+        for cp in (clone_paths if clone_probe_ms is not None else []):
             name = os.path.basename(cp)
             client = None
             try:
@@ -882,17 +1292,42 @@ class TelegramAutomation:
                         await client.disconnect()
                     except Exception:
                         pass
-                    _delete_failed_clone_files(cp)
-                    await _notify_failed_clone(
-                        self.main_client, name, "not authorized"
-                    )
+                    if await _telegram_latency_ms() is not None:
+                        await _notify_failed_clone(
+                            self, name, "Telegram session is not authorized"
+                        )
                     continue
 
                 me = await client.get_me()
+                await _send_saved_messages_probe(client)
+                from session_manager import get_session_info, save_session_info
+                session_key = os.path.splitext(name)[0]
+                info = get_session_info(session_key)
+                expected_id = info.get("user_id")
+                if expected_id is not None and int(expected_id) != int(me.id):
+                    await client.disconnect()
+                    await _notify_failed_clone(
+                        self,
+                        session_key,
+                        f"account ID mismatch (saved {expected_id}, got {me.id})",
+                    )
+                    logger.error(
+                        "[CLONE] %s identity mismatch; session kept for review",
+                        session_key,
+                    )
+                    continue
+                save_session_info(
+                    session_key,
+                    info.get("phone") or getattr(me, "phone", "") or "",
+                    "clone",
+                    user_id=me.id,
+                )
+                self._session_health_alerted.discard(session_key)
+                self._pending_session_health_alerts.pop(session_key, None)
                 self.clone_clients.append(client)
                 self.clone_names.append(name)
                 logger.info(
-                    f"[CLONE] ✓ {name}: {me.first_name} (@{me.username})"
+                    f"[CLONE] ✓ {name}: {me.first_name} (@{me.username}, ID={me.id})"
                 )
 
                 if bridge_enabled and not bridge_join_was_completed(name):
@@ -919,15 +1354,25 @@ class TelegramAutomation:
                         await client.disconnect()
                     except Exception:
                         pass
-                _delete_failed_clone_files(cp)
-                await _notify_failed_clone(
-                    self.main_client, name, type(e).__name__
-                )
+                if (
+                    not _is_transient_telegram_error(e)
+                    and await _telegram_latency_ms() is not None
+                ):
+                    await _notify_failed_clone(
+                        self, name, type(e).__name__
+                    )
             except Exception as e:
                 logger.error(
                     f"[CLONE] ✗ Failed '{name}': "
                     f"{type(e).__name__}: {e}"
                 )
+                if (
+                    not _is_transient_telegram_error(e)
+                    and await _telegram_latency_ms() is not None
+                ):
+                    await _notify_failed_clone(
+                        self, name, f"{type(e).__name__}: {e}"
+                    )
                 if client:
                     try:
                         await client.disconnect()
@@ -954,15 +1399,38 @@ class TelegramAutomation:
         except Exception as e:
             logger.error("[PRIVACY] Default policy failed: %s", e, exc_info=True)
 
-        
-        
-        
-        mode = "normal" if self.normal_mode else "clone"
-        logger.info(
-            "[PROFILE-MODE] Startup mode restored as %s; profile apply skipped",
-            mode,
-        )
+                                                                        
+                                                                               
+        try:
+            from clone_settings.normal_mode_store import load_active_mode
+            from clone_settings.profile_modes import apply_saved_mode
 
+            mode = load_active_mode()
+            self.normal_mode = mode == "normal"
+            profile_results = await apply_saved_mode(self, mode=mode)
+            logger.info(
+                "[PROFILE-MODE] Startup %s profiles: %s applied, %s failed, "
+                "%s unchanged or unconfigured",
+                mode,
+                profile_results["success"],
+                profile_results["failed"],
+                profile_results["skipped"],
+            )
+        except Exception as exc:
+            logger.error(
+                "[PROFILE-MODE] Saved profile apply failed: %s",
+                exc,
+                exc_info=True,
+            )
+
+        if (
+            self._session_health_monitor_task is None
+            or self._session_health_monitor_task.done()
+        ):
+            self._session_health_monitor_task = asyncio.create_task(
+                self._monitor_clone_sessions(),
+                name="clone-session-health-monitor",
+            )
         return True
 
     async def _safe_disconnect_main(self):
@@ -976,7 +1444,7 @@ class TelegramAutomation:
     async def _resolve_admin_id(self):
         """Use the connected Main account as the sole administrator."""
         if self.main_client is None:
-            self._admin_user_id = None
+            self._admin_user_id = MAIN_USER_ID
             return
         try:
             main_user = await self.main_client.get_me()
@@ -987,7 +1455,7 @@ class TelegramAutomation:
             )
         except Exception as exc:
             logger.error("[AUTH] Cannot identify Main as admin: %s", exc)
-            self._admin_user_id = None
+            self._admin_user_id = MAIN_USER_ID
 
     async def _load_commander_identities(self):
         from commander_manager import (
@@ -1100,12 +1568,12 @@ class TelegramAutomation:
 
     async def run(self):
         self._event_loop = asyncio.get_running_loop()
-        
-        setup_web_logging()
-        set_web_automation(self)
-        run_web_server(host="0.0.0.0", port=1500)
-        logger.info("[WEB] ✓ Public dashboard on http://0.0.0.0:1500")
-
+        try:
+            from terminal_controls import TerminalControls
+            self._terminal_controls = TerminalControls(self)
+            self._terminal_controls.start()
+        except Exception as exc:
+            logger.warning("[TERMINAL] Hotkeys unavailable: %s", exc)
         
         set_api_automation(self)
         run_admin_api()
@@ -1120,6 +1588,9 @@ class TelegramAutomation:
             success = False
             self.startup_error = f"Fatal init: {type(e).__name__}: {e}"
             logger.error(f"[INIT] ✗ {self.startup_error}", exc_info=True)
+
+        if not success and await _telegram_latency_ms() is None:
+            self._set_reload_requested()
 
         print_banner()
 
@@ -1145,6 +1616,7 @@ class TelegramAutomation:
                 
                 self._start_clone_manager()
 
+                stop_loading_animation()
                 self.bot_running = True
 
                 print_status_box([
@@ -1155,11 +1627,6 @@ class TelegramAutomation:
                     f"{C.BWHITE}{len(self.clone_clients)}{C.RESET}",
                     f"{C.BYELLOW}Bridge{C.RESET}      : "
                     f"{C.BWHITE}{BRIDGE_GROUP}{C.RESET}",
-                    f"{C.BCYAN}WebPanel{C.RESET}    : "
-                    f"{C.BWHITE}http://0.0.0.0:1500{C.RESET} "
-                    f"{C.DIM}(limited view + music){C.RESET}",
-                    f"{C.BMAGENTA}Admin CLI{C.RESET}   : "
-                    f"{C.BWHITE}python cli_client.py{C.RESET}",
                     f"{C.BCYAN}Clone Mgr{C.RESET}   : "
                     f"{C.BWHITE}@clone_manager_bot{C.RESET} "
                     f"{C.DIM}(inline settings){C.RESET}",
@@ -1179,8 +1646,7 @@ class TelegramAutomation:
                     )
 
                 
-                while not self._shutdown_requested:
-                    await asyncio.sleep(3600)
+                await self._shutdown_event.wait()
 
             except Exception as e:
                 logger.error(
@@ -1189,40 +1655,37 @@ class TelegramAutomation:
                 self.startup_error = str(e)
                 self.bot_running = False
 
+        stop_loading_animation()
+
+                                                                            
+                                                                             
+                                               
+        if MAIN_USER_ID is not None:
+            logger.info(
+                "[CLONE-MGR] Starting session-setup bot in bootstrap mode"
+            )
+            self._start_clone_manager()
         
         logger.warning("=" * 60)
-        logger.warning("BOT IS NOT RUNNING — Web + Admin API only mode")
+        logger.warning(
+            "Main account is offline — session setup bot may be available"
+        )
         logger.warning("=" * 60)
         if self.startup_error:
             logger.warning(f"Reason: {self.startup_error}")
         logger.warning("")
-        logger.warning("Use admin CLI to fix:")
-        logger.warning("  python cli_client.py")
         logger.warning("=" * 60)
 
         print_status_box([
-            f"{C.BRED}Status{C.RESET}      : "
-            f"{C.BWHITE}Bot NOT running{C.RESET}",
+            f"{C.BYELLOW}Status{C.RESET}      : "
+            f"{C.BWHITE}Main session offline{C.RESET}",
             f"{C.BYELLOW}Reason{C.RESET}      : {C.DIM}"
             f"{(self.startup_error or 'Unknown')[:50]}…{C.RESET}",
             "",
-            f"{C.BCYAN}WebPanel{C.RESET}    : "
-            f"{C.BWHITE}http://0.0.0.0:1500{C.RESET}",
-            f"{C.BMAGENTA}Admin CLI{C.RESET}   : "
-            f"{C.BWHITE}python cli_client.py{C.RESET}",
             "",
-            f"{C.BGREEN}Fix via CLI:{C.RESET}",
-            f"  1. python cli_client.py",
-            f"  2. Choose: Create Session → Main",
-            f"  3. Enter phone + OTP",
-            f"  4. Reload bot",
-        ], title="WEB-ONLY MODE")
+        ], title="MAIN SESSION SETUP MODE")
 
-        try:
-            while not self._shutdown_requested:
-                await asyncio.sleep(3600)
-        except (KeyboardInterrupt, asyncio.CancelledError):
-            pass
+        await self._shutdown_event.wait()
 
     
     
@@ -1230,7 +1693,42 @@ class TelegramAutomation:
 
     async def shutdown(self):
         self._shutdown_requested = True
+        self._shutdown_event.set()
+        if self._shutdown_started:
+            await self._shutdown_complete_event.wait()
+            return
+        self._shutdown_started = True
         logger.info("[INIT] Shutting down…")
+
+        try:
+            await self._shutdown_impl()
+        finally:
+            self._shutdown_complete_event.set()
+
+    async def _shutdown_impl(self):
+        if (
+            self._session_health_monitor_task is not None
+            and not self._session_health_monitor_task.done()
+        ):
+            self._session_health_monitor_task.cancel()
+            try:
+                await self._session_health_monitor_task
+            except asyncio.CancelledError:
+                pass
+
+        if (
+            self._main_recovery_task is not None
+            and not self._main_recovery_task.done()
+        ):
+            self._main_recovery_task.cancel()
+            try:
+                await self._main_recovery_task
+            except asyncio.CancelledError:
+                pass
+
+        if self._terminal_controls is not None:
+            self._terminal_controls.stop()
+            self._terminal_controls = None
 
         if temp_main.active:
             temp_main.deactivate()
@@ -1273,6 +1771,7 @@ async def main():
         validate_config()
     except Exception as e:
         logger.error(f"[CONFIG] ✗ Invalid config: {e}")
+        stop_loading_animation()
         sys.exit(1)
 
     bot = TelegramAutomation()
@@ -1286,6 +1785,7 @@ async def main():
         logger.error(f"[INIT] ✗ Fatal in main: {e}", exc_info=True)
     finally:
         await bot.shutdown()
+        stop_loading_animation()
 
 
 if __name__ == "__main__":

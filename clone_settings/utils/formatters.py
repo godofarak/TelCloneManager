@@ -2,7 +2,7 @@
 Text formatting utilities for Clone Manager bot.
 """
 
-__TCM_FILE_HASH__ = "clone_settings__utils__formatters00001"
+__TCM_FILE_HASH__ = "clone_settings__utils__formatters00002"
 
 
 import re

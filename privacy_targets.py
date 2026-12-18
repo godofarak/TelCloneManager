@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-__TCM_FILE_HASH__ = "privacy_targets00001"
+__TCM_FILE_HASH__ = "privacy_targets00002"
 
 
 import json

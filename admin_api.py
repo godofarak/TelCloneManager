@@ -1,7 +1,7 @@
 """
 Internal Admin API — accessible ONLY from localhost.
 
-This handles all admin operations that used to be in the web dashboard:
+This provides local admin operations for the CLI client:
   - Make/delete/convert sessions
   - Reload bot
   - Get logs
@@ -14,7 +14,7 @@ Access is protected by:
   2. Bearer token in Authorization header
 """
 
-__TCM_FILE_HASH__ = "admin_api00002"
+__TCM_FILE_HASH__ = "admin_api00004"
 
 
 import time

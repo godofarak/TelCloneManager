@@ -4,7 +4,7 @@ Stops specific loops or all loops.
 Also removes from state persistence so they don't resume after restart.
 """
 
-__TCM_FILE_HASH__ = "handlers__stop_handler00003"
+__TCM_FILE_HASH__ = "handlers__stop_handler00004"
 
 
 import logging

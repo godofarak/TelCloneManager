@@ -2,7 +2,7 @@
 Loop actions — stop all loops, toggle mirror.
 """
 
-__TCM_FILE_HASH__ = "clone_settings__actions__loop_actions00002"
+__TCM_FILE_HASH__ = "clone_settings__actions__loop_actions00003"
 
 
 import logging

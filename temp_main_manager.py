@@ -14,7 +14,7 @@ When deactivated:
   - Loops stopped by -s are resumed
 """
 
-__TCM_FILE_HASH__ = "temp_main_manager00001"
+__TCM_FILE_HASH__ = "temp_main_manager00002"
 
 
 import logging

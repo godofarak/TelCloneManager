@@ -1,6 +1,6 @@
 """Telethon commands for switching between Clone Mode and Normal Mode."""
 
-__TCM_FILE_HASH__ = "handlers__mode_handler00001"
+__TCM_FILE_HASH__ = "handlers__mode_handler00002"
 
 
 import logging

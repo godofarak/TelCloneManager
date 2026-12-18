@@ -1,5 +1,5 @@
 
-__TCM_FILE_HASH__ = "logger_setup00001"
+__TCM_FILE_HASH__ = "logger_setup00002"
 
 import re
 import sys

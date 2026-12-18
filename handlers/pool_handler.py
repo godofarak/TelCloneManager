@@ -1,6 +1,6 @@
 """Vote for a matching option in a Telegram poll."""
 
-__TCM_FILE_HASH__ = "handlers__pool_handler00001"
+__TCM_FILE_HASH__ = "handlers__pool_handler00002"
 
 
 import logging

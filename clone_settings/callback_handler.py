@@ -1,17 +1,24 @@
 """Callback and text-input handlers for the aiogram Clone Manager bot."""
 
-__TCM_FILE_HASH__ = "clone_settings__callback_handler00001"
+__TCM_FILE_HASH__ = "clone_settings__callback_handler00008"
 
 
 import asyncio
 import logging
 import os
+import re
 import tempfile
 from pathlib import Path
 from typing import Optional
 
 from aiogram import Router
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import (
+    CallbackQuery,
+    KeyboardButton,
+    Message,
+    ReplyKeyboardMarkup,
+    ReplyKeyboardRemove,
+)
 from aiogram.types import FSInputFile, InputMediaPhoto
 from progress_bar import build_progress_bar
 
@@ -49,6 +56,24 @@ async def _safe_edit_event(event, text, keyboard):
 
 def _progress_bar(percent):
     return build_progress_bar(percent, 100)
+
+
+async def _disconnect_clone_for_replacement(automation, clone_name):
+    """Close an old client before atomically replacing its session database."""
+    for name, client in zip(
+        getattr(automation, "clone_names", []),
+        getattr(automation, "clone_clients", []),
+    ):
+        if os.path.splitext(name)[0] == clone_name:
+            try:
+                await client.disconnect()
+            except Exception:
+                logger.debug(
+                    "[SESSION] Could not disconnect %s before replacement",
+                    clone_name,
+                    exc_info=True,
+                )
+            return
 
 
 def _profile_apply_keyboard(mode, clone_idx, total):
@@ -278,6 +303,60 @@ def _session_cancel_confirmation_keyboard():
     ]])
 
 
+def _main_contact_keyboard():
+    return ReplyKeyboardMarkup(
+        keyboard=[[
+            KeyboardButton(
+                text="Share my phone number",
+                request_contact=True,
+            )
+        ]],
+        resize_keyboard=True,
+        one_time_keyboard=True,
+    )
+
+
+def _remove_contact_keyboard():
+    return ReplyKeyboardRemove()
+
+
+async def _delete_private_input(message):
+    try:
+        await message.delete()
+    except Exception:
+        logger.debug("[SESSION] Could not delete private setup input", exc_info=True)
+
+
+async def _ask_main_phone(message, user_id):
+    set_pending_input(user_id, "session:phone_contact", {
+        "session_type": "main",
+    })
+    await message.answer(
+        "Share your own phone number to create the Main session.",
+        reply_markup=_main_contact_keyboard(),
+    )
+
+
+def _apply_api_credentials(automation, api_id, api_hash):
+    """Persist credentials and update already-imported runtime modules."""
+    from first_run_setup import _save_dotenv
+    import config
+    import session_manager
+    import sys
+
+    values = {"API_ID": str(api_id), "API_HASH": api_hash}
+    _save_dotenv(values)
+    os.environ.update(values)
+    config.API_ID = int(api_id)
+    config.API_HASH = api_hash
+    session_manager.API_ID = int(api_id)
+    session_manager.API_HASH = api_hash
+    main_module = sys.modules.get(type(automation).__module__)
+    if main_module is not None:
+        main_module.API_ID = int(api_id)
+        main_module.API_HASH = api_hash
+
+
 async def _edit_query_message(query, text, keyboard=None):
     if query.message is not None:
         return await query.message.edit_text(text, reply_markup=keyboard)
@@ -318,6 +397,33 @@ async def _animate_session_code(bot, target, phone, action="Sending code"):
             )
         step += 1
         await asyncio.sleep(0.8)
+
+
+async def _animate_wait_for_code(message):
+    """Animate the contact-confirmation message while Telegram sends the code."""
+    step = 0
+    while True:
+        try:
+            await message.edit_text(
+                "Phone number received.\n"
+                f"Wait for sending code{'.' * (step % 4)}"
+            )
+        except Exception:
+            logger.debug(
+                "[SESSION] Could not update phone confirmation status",
+                exc_info=True,
+            )
+        step += 1
+        await asyncio.sleep(1)
+
+
+async def _delete_status_message(message):
+    if message is None:
+        return
+    try:
+        await message.delete()
+    except Exception:
+        logger.debug("[SESSION] Could not delete phone confirmation status", exc_info=True)
 
 
 async def _edit_normal_menu(event, automation, clone_idx, inline=False):
@@ -556,14 +662,40 @@ async def _show_otp_prompt(query, pending):
 
 async def _handle_created_clone(result, automation, owner_id):
     """Reload/apply settings after a new clone session is created."""
+    if result.get("type") == "main":
+        try:
+            request_recovery = getattr(automation, "request_main_recovery", None)
+            if request_recovery is not None:
+                request_recovery()
+            else:
+                automation.request_reload()
+        except Exception:
+            logger.error(
+                "[SESSION] Main session was created, but automatic reconnect failed",
+                exc_info=True,
+            )
+        return
     if result.get("type") != "clone":
+        return
+    session_name = os.path.splitext(result.get("name", ""))[0]
+    from .profile_modes import invalidate_clone_profile
+    invalidate_clone_profile(session_name)
+    alerted = getattr(automation, "_session_health_alerted", None)
+    if alerted is not None:
+        alerted.discard(session_name)
+        getattr(automation, "_pending_session_health_alerts", {}).pop(
+            session_name, None
+        )
+    if result.get("replaced"):
+        if hasattr(automation, "request_reload"):
+            automation.request_reload()
         return
     from privacy_apply_state import clear_clone_policy
     clear_clone_policy(result.get("name", ""))
+    if hasattr(automation, "request_reload"):
+        automation.request_reload()
     from .normal_mode_store import load_active_mode
     if load_active_mode() == "clone":
-        if hasattr(automation, "request_reload"):
-            automation.request_reload()
         return
     bot = get_bot_client()
     if bot is None:
@@ -572,10 +704,9 @@ async def _handle_created_clone(result, automation, owner_id):
         await bot.send_message(
             owner_id,
             f"✅ {result.get('name', 'New clone')} was added.\n\n"
-            "Normal Mode is selected. Open Normal Mod and configure "
-            "this clone's profile information.\n"
-            "This message is shown even when Normal Mode is currently "
-            "OFF, so you can prepare the clone settings before enabling it.",
+            "Normal Mode is selected. Any saved profile information for "
+            "this clone will be applied automatically after reload. If no "
+            "profile is saved yet, configure it in Normal Mod.",
         )
     except Exception:
         logger.debug("[SESSION] Could not send Normal Mode setup notice",
@@ -589,6 +720,52 @@ async def _handle_session_callback(query, data, automation):
     )
     owner_id = query.from_user.id
     pending = get_pending_input(owner_id)
+
+    if data.startswith("session:health:"):
+        parts = data.split(":", 3)
+        if len(parts) != 4 or not re.fullmatch(r"Clone\d+", parts[3]):
+            await query.answer("Invalid session", show_alert=True)
+            return
+        action, clone_name = parts[2], parts[3]
+        if action == "recreate":
+            set_pending_input(owner_id, "session:phone", {
+                "session_type": "clone",
+                "target_name": clone_name,
+            })
+            await query.message.edit_text(
+                f"Send the phone number with country code to recreate {clone_name}.\n"
+                "The replacement file will be activated after OTP login succeeds.",
+                reply_markup=make_inline_keyboard([
+                    [("❌ Cancel", "session:create:cancel")],
+                ]),
+            )
+            await query.answer()
+            return
+        if action == "repair":
+            await query.answer("Deleting the session and starting repair…")
+            await query.message.edit_text(
+                f"Deleting {clone_name} and repairing the remaining sessions…"
+            )
+            repair_method = getattr(
+                automation, "repair_clone_sessions_from_manager", None
+            )
+            if repair_method is not None:
+                result = await repair_method(delete_clone_name=clone_name)
+            else:
+                from session_manager import delete_session, repair_clone_sessions
+                deleted = delete_session(clone_name, "clone")
+                if not deleted.get("success") and "not found" not in deleted.get(
+                    "message", ""
+                ).lower():
+                    result = deleted
+                else:
+                    result = await repair_clone_sessions()
+            await query.message.edit_text(
+                result.get("message", "Session repair finished.")
+            )
+            return
+        await query.answer("Unknown session action", show_alert=True)
+        return
 
     if data == "session:create:cancel":
         await _edit_query_message(
@@ -659,6 +836,33 @@ async def _handle_session_callback(query, data, automation):
         if session_type not in {"main", "clone"}:
             await query.answer("Invalid session type", show_alert=True)
             return
+        if session_type == "main":
+            import config
+            if not config.API_ID or not config.API_HASH:
+                set_pending_input(owner_id, "session:api_id", {})
+                await _edit_query_message(
+                    query,
+                    "Send the Telegram API ID first. Your message will be deleted after it is received.",
+                    make_inline_keyboard([
+                        [("❌ Cancel", "session:create:cancel")],
+                    ]),
+                )
+            elif query.message is not None:
+                set_pending_input(owner_id, "session:phone_contact", {
+                    "session_type": "main",
+                })
+                await query.message.answer(
+                    "Share your own phone number to create the Main session.",
+                    reply_markup=_main_contact_keyboard(),
+                )
+            else:
+                await query.answer(
+                    "Open the bot's private chat and send /start.",
+                    show_alert=True,
+                )
+                return
+            await query.answer()
+            return
         set_pending_input(owner_id, "session:phone", {
             "session_type": session_type,
         })
@@ -719,6 +923,9 @@ async def _handle_session_callback(query, data, automation):
         _animate_session_code(query.bot, target, phone, "Logging in")
     )
     try:
+        target_name = pending.get("data", {}).get("target_name")
+        if target_name:
+            await _disconnect_clone_for_replacement(automation, target_name)
         result = await complete_session_creation(
         pending["data"]["session_id"],
         digits,
@@ -875,9 +1082,14 @@ def register_callback_handlers(dispatcher):
 
             try:
                 from commander_manager import is_active, is_primary
+                bootstrap_admin = (
+                    is_admin(user_id)
+                    and getattr(get_automation(), "main_client", None) is None
+                )
                 if (
                     not is_active(user_id)
                     and not normal_access
+                    and not bootstrap_admin
                     and not (
                     is_primary(user_id)
                     and (
@@ -976,13 +1188,79 @@ def register_callback_handlers(dispatcher):
                     await message.delete()
                     await _refresh_pending_target(pending, automation)
                     return
-                if pending["type"] == "session:phone":
-                    from session_manager import start_session_creation
-                    phone = (message.text or "").strip()
-                    target = pending.get("target") or {}
-                    loading_task = asyncio.create_task(
-                        _animate_session_code(message.bot, target, phone)
+                if pending["type"] == "session:api_id":
+                    await _delete_private_input(message)
+                    value = (message.text or "").strip()
+                    if not value.isdigit() or int(value) <= 0:
+                        await message.answer("API ID must be a positive number. Send it again.")
+                        return
+                    pending["data"]["api_id"] = int(value)
+                    pending["type"] = "session:api_hash"
+                    await message.answer(
+                        "Send the Telegram API hash. Your message will be deleted after it is received."
                     )
+                    return
+                if pending["type"] == "session:api_hash":
+                    await _delete_private_input(message)
+                    api_hash = (message.text or "").strip()
+                    if len(api_hash) != 32 or not all(
+                        character in "0123456789abcdefABCDEF"
+                        for character in api_hash
+                    ):
+                        await message.answer("API hash must be 32 hexadecimal characters. Send it again.")
+                        return
+                    api_id = pending["data"].get("api_id")
+                    _apply_api_credentials(automation, api_id, api_hash)
+                    set_pending_input(user_id, "session:phone_contact", {
+                        "session_type": "main",
+                    })
+                    await message.answer(
+                        "API credentials saved. Share your own phone number to create the Main session.",
+                        reply_markup=_main_contact_keyboard(),
+                    )
+                    return
+                status_message = None
+                if pending["type"] == "session:phone_contact":
+                    contact = message.contact
+                    if contact is None:
+                        await _delete_private_input(message)
+                        await message.answer(
+                            "Use the Share my phone number button to continue.",
+                            reply_markup=_main_contact_keyboard(),
+                        )
+                        return
+                    if contact.user_id is None or contact.user_id != user_id:
+                        await _delete_private_input(message)
+                        await message.answer(
+                            "Please share your own contact, not another person's number.",
+                            reply_markup=_main_contact_keyboard(),
+                        )
+                        return
+                    try:
+                        status_message = await message.answer(
+                            "Phone number received.\nWait for sending code...",
+                            reply_markup=_remove_contact_keyboard(),
+                        )
+                    except Exception:
+                        pass
+                    pending["type"] = "session:phone"
+                    pending["data"]["phone_from_contact"] = True
+                if pending["type"] in {"session:phone", "session:phone_contact"}:
+                    from session_manager import start_session_creation
+                    phone = (
+                        str(message.contact.phone_number)
+                        if message.contact is not None
+                        else (message.text or "").strip()
+                    )
+                    target = pending.get("target") or {}
+                    if status_message is not None:
+                        loading_task = asyncio.create_task(
+                            _animate_wait_for_code(status_message)
+                        )
+                    else:
+                        loading_task = asyncio.create_task(
+                            _animate_session_code(message.bot, target, phone)
+                        )
                     try:
                         await message.delete()
                     except Exception:
@@ -990,15 +1268,29 @@ def register_callback_handlers(dispatcher):
                             "[SESSION] Could not delete submitted phone",
                             exc_info=True,
                         )
-                    result = await start_session_creation(
-                        pending["data"]["session_type"],
-                        phone,
-                    )
-                    loading_task.cancel()
                     try:
-                        await loading_task
-                    except asyncio.CancelledError:
-                        pass
+                        result = await start_session_creation(
+                            pending["data"]["session_type"],
+                            phone,
+                            target_name=pending["data"].get("target_name"),
+                        )
+                    except Exception as exc:
+                        logger.error(
+                            "[SESSION] Could not request login code: %s: %s",
+                            type(exc).__name__,
+                            exc,
+                            exc_info=True,
+                        )
+                        result = {
+                            "success": False,
+                            "message": f"{type(exc).__name__}: {exc}",
+                        }
+                    finally:
+                        loading_task.cancel()
+                        try:
+                            await loading_task
+                        except asyncio.CancelledError:
+                            pass
                     if result.get("success"):
                         pending["type"] = "session:otp"
                         pending["data"].update({
@@ -1020,11 +1312,20 @@ def register_callback_handlers(dispatcher):
                                 "Code: `—`",
                                 reply_markup=_otp_keyboard(),
                             )
+                        await _delete_status_message(status_message)
                     else:
                         error_text = (
                             f"❌ {result.get('message', 'Could not send OTP')}\n\n"
                             "Send a different phone number or press Cancel."
                         )
+                        if pending.get("data", {}).get("session_type") == "main":
+                            pending["type"] = "session:phone_contact"
+                            await _delete_status_message(status_message)
+                            await message.answer(
+                                error_text,
+                                reply_markup=_main_contact_keyboard(),
+                            )
+                            return
                         phone_keyboard = make_inline_keyboard([
                             [("❌ Cancel", "session:create:cancel")],
                         ])
@@ -1051,6 +1352,11 @@ def register_callback_handlers(dispatcher):
                     from session_manager import complete_session_creation
                     target = pending.get("target") or {}
                     phone = pending.get("data", {}).get("phone", "")
+                    target_name = pending.get("data", {}).get("target_name")
+                    if target_name:
+                        await _disconnect_clone_for_replacement(
+                            automation, target_name
+                        )
                     loading_text = (
                         f"📱 Phone: {phone}\n"
                         "Logging in...🔄\n"
@@ -1253,7 +1559,11 @@ async def _route_callback(event, data: str, automation) -> bool:
             automation.request_reload()
         return True
 
-    if data.startswith("session:create:") or data.startswith("session:otp:"):
+    if (
+        data.startswith("session:create:")
+        or data.startswith("session:otp:")
+        or data.startswith("session:health:")
+    ):
         await _handle_session_callback(event._query, data, automation)
         return True
 

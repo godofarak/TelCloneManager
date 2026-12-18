@@ -3,15 +3,11 @@
 """
 CLI client for the internal admin API.
 
-Usage:
-    python cli_client.py               # interactive menu
-    python cli_client.py dashboard     # live log dashboard; F8 opens menu
-    python cli_client.py status        # quick status
-    python cli_client.py reload        # quick reload
-    python cli_client.py logs          # quick logs
+This standalone command-line client is disabled. Start the application with
+main.py instead.
 """
 
-__TCM_FILE_HASH__ = "cli_client00001"
+__TCM_FILE_HASH__ = "cli_client00005"
 
 import sys
 import json
@@ -135,7 +131,6 @@ def _read_2fa_password(prompt=None):
         f"{C.YELLOW}2FA password (Ctrl + P to show 2FA): {C.RESET}"
     )
 
-    
     if not sys.stdin.isatty():
         return getpass.getpass(prompt)
 
@@ -699,7 +694,7 @@ def interactive_menu():
 
 
 def dashboard_mode():
-    """Show live logs with an F8 shortcut for the existing CLI menu.
+    """Show live logs with an F8 shortcut for the CLI menu.
 
     This is deliberately a client-only view: it reads the admin API and never
     starts or restarts the Telegram bot.  ``curses`` is imported lazily so the
@@ -710,7 +705,7 @@ def dashboard_mode():
     except ImportError as exc:
         print(
             f"{C.RED}Dashboard requires curses support: {exc}{C.RESET}\n"
-            f"Run the normal menu with: python cli_client.py"
+            "The CLI client is disabled."
         )
         return
 
@@ -861,4 +856,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit("cli_client.py is disabled; start main.py instead.")

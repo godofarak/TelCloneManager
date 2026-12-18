@@ -1,6 +1,6 @@
 """aiogram inline keyboard builders used by the Clone Manager."""
 
-__TCM_FILE_HASH__ = "clone_settings__utils__keyboards00001"
+__TCM_FILE_HASH__ = "clone_settings__utils__keyboards00002"
 
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup

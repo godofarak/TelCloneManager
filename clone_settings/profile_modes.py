@@ -1,6 +1,6 @@
 """Apply persisted Clone Mod and Normal Mode profiles."""
 
-__TCM_FILE_HASH__ = "clone_settings__profile_modes00001"
+__TCM_FILE_HASH__ = "clone_settings__profile_modes00003"
 
 
 import os
@@ -161,9 +161,11 @@ def _clone_profile(settings, name, index):
     profile = dict(settings["clone"])
     clone_number = _clone_number(name, index)
     overrides = settings["clone"].get("clones", {}).get(clone_number, {})
-    
-    if not profile.get("first_name"):
-        profile.update(overrides)
+                                                                         
+                                                         
+    for field, value in overrides.items():
+        if field != "clones":
+            profile[field] = value
     for field in ("first_name", "last_name", "bio"):
         if profile.get(field):
             profile[field] = (
@@ -172,6 +174,29 @@ def _clone_profile(settings, name, index):
                 .replace("{n}", clone_number)
             )
     return profile, bool(profile.get("watermark", False))
+
+
+def invalidate_clone_profile(name):
+    """Forget applied signatures after a CloneN session is newly created."""
+    clone_name = os.path.splitext(os.path.basename(str(name or "")))[0]
+    data = load_settings()
+    changed = False
+    for mode in ("clone", "normal"):
+        applied = data.setdefault(mode, {}).setdefault("applied_profiles", {})
+        for saved_name in list(applied):
+            if os.path.splitext(os.path.basename(saved_name))[0] == clone_name:
+                del applied[saved_name]
+                changed = True
+    if changed:
+        _save_settings(data)
+
+    state = _load_apply_state()
+    if state:
+        state["completed"] = [
+            saved_name for saved_name in state.get("completed", [])
+            if os.path.splitext(os.path.basename(saved_name))[0] != clone_name
+        ]
+        _save_apply_state(state)
 
 
 def _clone_profile_signature(profile, watermark):
@@ -331,6 +356,17 @@ async def apply_saved_mode(
                 not force
                 and settings["clone"].get("applied_profiles", {}).get(name)
                 == signature
+            ):
+                results["skipped"] += 1
+                completed += 1
+                if progress_callback:
+                    await progress_callback(
+                        index, name, "skipped", completed, total
+                    )
+                continue
+            if not any(
+                profile.get(key)
+                for key in ("first_name", "last_name", "bio", "photo")
             ):
                 results["skipped"] += 1
                 completed += 1
