@@ -14,7 +14,7 @@ Features:
   - Graceful shutdown
 """
 
-__TCM_FILE_HASH__ = "main00020"
+__TCM_FILE_HASH__ = "main00022"
 
 import os
 import sys
@@ -61,19 +61,10 @@ def _load_dotenv():
 _load_dotenv()
 
 
-from first_run_setup import (
-    run_first_run_setup,
-    start_loading_animation,
-    stop_loading_animation,
-)
+from first_run_setup import run_first_run_setup
 
 if __name__ == "__main__":
-    if run_first_run_setup():
-        start_loading_animation()
-
-
-
-
+    run_first_run_setup()
 
 
 import asyncio
@@ -136,12 +127,11 @@ DEAD_SESSION_ERRORS = (
 TELEGRAM_PROBE_HOST = "api.telegram.org"
 TELEGRAM_PROBE_PORT = 443
 TELEGRAM_PROBE_TIMEOUT = 3.0
-TELEGRAM_MAX_LATENCY_MS = 1000
 TELEGRAM_RETRY_INTERVAL_SECONDS = 60
 
 
 async def _telegram_latency_ms():
-    """Return TCP connect latency to Telegram, or None when unavailable/slow."""
+    """Return TCP connect latency to Telegram, or None when unavailable."""
     writer = None
     started = time.monotonic()
     try:
@@ -151,7 +141,7 @@ async def _telegram_latency_ms():
             timeout=TELEGRAM_PROBE_TIMEOUT,
         )
         latency_ms = (time.monotonic() - started) * 1000
-        return latency_ms if latency_ms < TELEGRAM_MAX_LATENCY_MS else None
+        return latency_ms
     except (OSError, asyncio.TimeoutError):
         return None
     finally:
@@ -374,13 +364,6 @@ class TelegramAutomation:
         while not self._shutdown_requested:
             try:
                 await asyncio.sleep(300)
-                latency_ms = await _telegram_latency_ms()
-                if latency_ms is None:
-                    logger.info(
-                        "[SESSION-HEALTH] Skipping checks: Telegram is unreachable "
-                        "or TCP latency is at least 1000 ms"
-                    )
-                    continue
                 for name, client in list(zip(self.clone_names, self.clone_clients)):
                     session_key = os.path.splitext(os.path.basename(name))[0]
                     try:
@@ -1030,8 +1013,8 @@ class TelegramAutomation:
                     latency_ms = await _telegram_latency_ms()
                     if latency_ms is None:
                         logger.warning(
-                            "[NETWORK] Telegram unavailable or latency is "
-                            "at least 1000 ms; retrying in 60 seconds"
+                            "[NETWORK] Telegram TCP probe unavailable; "
+                            "retrying in 60 seconds"
                         )
                         controls = self._terminal_controls
                         for remaining in range(
@@ -1068,12 +1051,6 @@ class TelegramAutomation:
         from session_manager import get_session_info, save_session_info
 
         for path in clone_paths:
-            if await _telegram_latency_ms() is None:
-                logger.info(
-                    "[SESSION-HEALTH] Startup checks paused: Telegram is "
-                    "unreachable or TCP latency is at least 1000 ms"
-                )
-                return
             name = os.path.splitext(os.path.basename(path))[0]
             if not re.fullmatch(r"Clone\d+", name):
                 continue
@@ -1127,10 +1104,10 @@ class TelegramAutomation:
     async def initialize(self):
         latency_ms = await _telegram_latency_ms()
         if latency_ms is None:
-            logger.warning(
-                "[STARTUP] Telegram latency probe failed or reached 1000 ms; "
-                "continuing Main session connection and deferring clone checks"
-            )
+                logger.warning(
+                    "[STARTUP] Telegram TCP latency probe unavailable; "
+                    "connecting account sessions directly"
+                )
         else:
             logger.info("[STARTUP] Telegram TCP latency: %.0f ms", latency_ms)
 
@@ -1273,13 +1250,7 @@ class TelegramAutomation:
             logger.debug("[BRIDGE-JOIN] [Main] Already processed for this invite")
 
         
-        clone_probe_ms = await _telegram_latency_ms() if clone_paths else 0
-        if clone_paths and clone_probe_ms is None:
-            logger.info(
-                "[CLONE] Startup checks deferred: Telegram latency probe failed "
-                "or reached 1000 ms"
-            )
-        for cp in (clone_paths if clone_probe_ms is not None else []):
+        for cp in clone_paths:
             name = os.path.basename(cp)
             client = None
             try:
@@ -1616,7 +1587,6 @@ class TelegramAutomation:
                 
                 self._start_clone_manager()
 
-                stop_loading_animation()
                 self.bot_running = True
 
                 print_status_box([
@@ -1655,7 +1625,6 @@ class TelegramAutomation:
                 self.startup_error = str(e)
                 self.bot_running = False
 
-        stop_loading_animation()
 
                                                                             
                                                                              
@@ -1771,7 +1740,6 @@ async def main():
         validate_config()
     except Exception as e:
         logger.error(f"[CONFIG] ✗ Invalid config: {e}")
-        stop_loading_animation()
         sys.exit(1)
 
     bot = TelegramAutomation()
@@ -1785,7 +1753,6 @@ async def main():
         logger.error(f"[INIT] ✗ Fatal in main: {e}", exc_info=True)
     finally:
         await bot.shutdown()
-        stop_loading_animation()
 
 
 if __name__ == "__main__":
