@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 REPOSITORY="${UPDATER_REPOSITORY:-https://github.com/godofarak/TelCloneManager}"
 BRANCH="${UPDATER_BRANCH:-main}"
 MAIN_SCREEN="${MAIN_SCREEN_NAME:-telegram}"
@@ -99,20 +99,91 @@ restore_backup() {
     done
 }
 
+main_pids() {
+    local proc_dir pid process_cwd command_line
+    for proc_dir in /proc/[0-9]*; do
+        [[ -r "${proc_dir}/cmdline" && -e "${proc_dir}/cwd" ]] || continue
+        pid="${proc_dir##*/}"
+        process_cwd="$(readlink -f "${proc_dir}/cwd" 2>/dev/null || true)"
+        [[ "${process_cwd}" == "${ROOT_DIR}" ]] || continue
+        command_line="$(tr '\0' ' ' < "${proc_dir}/cmdline" 2>/dev/null || true)"
+        [[ "${command_line}" =~ (^|[[:space:]])([^[:space:]]*/)?main\.py([[:space:]]|$) ]] || continue
+        printf '%s\n' "${pid}"
+    done
+}
+
+screen_for_pid() {
+    local pid="$1" parent session session_pid
+    while [[ -r "/proc/${pid}/status" ]]; do
+        parent="$(awk '$1 == "PPid:" {print $2}' "/proc/${pid}/status")"
+        [[ -n "${parent}" && "${parent}" != 1 ]] || return 1
+        while IFS= read -r session; do
+            session_pid="${session%%.*}"
+            if [[ "${session_pid}" == "${parent}" ]]; then
+                printf '%s\n' "${session#*.}"
+                return 0
+            fi
+        done < <(screen -ls 2>/dev/null | awk '$1 ~ /^[0-9]+\./ {print $1}')
+        pid="${parent}"
+    done
+    return 1
+}
+
 restart_main() {
     local python_for_main="${PYTHON_BIN}"
     local command="${START_COMMAND:-${python_for_main} -u main.py >> runtime.stdout.log 2>> runtime.stderr.log}"
-    screen -S "${MAIN_SCREEN}" -X quit >/dev/null 2>&1 || true
-    sleep 2
-    screen -dmS "${MAIN_SCREEN}" bash -lc "cd $(printf '%q' "${ROOT_DIR}") && exec ${command}"
-    for _ in $(seq 1 15); do
-        if screen -list | grep -Eq "[.]${MAIN_SCREEN}[[:space:]]" \
-            && ps -eo comm=,args= | awk '$1 ~ /^python/ && $0 ~ /main\.py/ {found=1} END {exit !found}'; then
-            sleep 2
-            ps -eo comm=,args= | awk '$1 ~ /^python/ && $0 ~ /main\.py/ {found=1} END {exit !found}'
-            return $?
+    local screen_name=""
+    local pid found
+    local -a old_pids=()
+    mapfile -t old_pids < <(main_pids)
+
+    if command -v screen >/dev/null 2>&1; then
+        for pid in "${old_pids[@]}"; do
+            screen_name="$(screen_for_pid "${pid}" || true)"
+            [[ -n "${screen_name}" ]] && break
+        done
+    fi
+
+    for pid in "${old_pids[@]}"; do
+        kill -TERM "${pid}" 2>/dev/null || true
+    done
+    for _ in $(seq 1 20); do
+        found=0
+        while IFS= read -r pid; do
+            [[ -n "${pid}" ]] && found=1
+        done < <(main_pids)
+        [[ "${found}" -eq 0 ]] && break
+        sleep 1
+    done
+    while IFS= read -r pid; do
+        [[ -n "${pid}" ]] && kill -KILL "${pid}" 2>/dev/null || true
+    done < <(main_pids)
+    for _ in $(seq 1 5); do
+        [[ -z "$(main_pids)" ]] && break
+        sleep 1
+    done
+    if [[ -n "$(main_pids)" ]]; then
+        progress "ERROR: Existing Main process could not be stopped."
+        return 1
+    fi
+
+    if [[ -n "${screen_name}" ]]; then
+        screen -S "${screen_name}" -X quit >/dev/null 2>&1 || true
+        sleep 1
+        screen -dmS "${screen_name}" bash -lc "cd $(printf '%q' "${ROOT_DIR}") && exec ${command}" || return 1
+        progress "Restart mode: GNU screen (${screen_name})"
+    else
+        nohup bash -lc "cd $(printf '%q' "${ROOT_DIR}") && exec ${command}" \
+            </dev/null >/dev/null 2>&1 &
+        progress "Restart mode: background process (Termux session)"
+    fi
+
+    for _ in $(seq 1 30); do
+        if [[ -n "$(main_pids)" ]]; then
+            sleep 8
+            [[ -n "$(main_pids)" ]] && return 0
         fi
-        sleep 2
+        sleep 1
     done
     return 1
 }
@@ -120,7 +191,6 @@ restart_main() {
 require_command curl
 require_command unzip
 require_command find
-require_command screen
 require_command awk
 require_command cmp
 detect_python
