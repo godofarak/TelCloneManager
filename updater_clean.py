@@ -2,7 +2,7 @@
 
 """Safe GitHub updater and Telegram update notifier for TelCloneManager."""
 
-__TCM_FILE_HASH__ = "updater_clean00004"
+__TCM_FILE_HASH__ = "updater_clean00005"
 
 import asyncio
 import base64
@@ -24,7 +24,7 @@ from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parent
 REPOSITORY = os.environ.get(
-    "UPDATER_REPOSITORY", "https://github.com/farshid908/TelCloneManager"
+    "UPDATER_REPOSITORY", "https://github.com/godofarak/TelCloneManager"
 ).rstrip("/")
 GITHUB_API_REPOSITORY = (
     REPOSITORY.replace("https://github.com/", "https://api.github.com/repos/", 1)

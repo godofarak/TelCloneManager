@@ -54,7 +54,7 @@ sudo apt install -y \
 Clone the repository and create an isolated Python environment:
 
 ```bash
-git clone https://github.com/farshid908/TelCloneManager.git
+git clone https://github.com/godofarak/TelCloneManager.git
 cd TelCloneManager
 
 python3 -m venv venv
@@ -90,7 +90,7 @@ apt install -y \
   ffmpeg \
   screen
 
-git clone https://github.com/farshid908/TelCloneManager.git
+git clone https://github.com/godofarak/TelCloneManager.git
 cd TelCloneManager
 
 python3 -m venv venv
@@ -122,7 +122,7 @@ sudo dnf install -y \
 Install `ffmpeg` from the repositories enabled on your distribution if media and video features are needed. Then install the project:
 
 ```bash
-git clone https://github.com/farshid908/TelCloneManager.git
+git clone https://github.com/godofarak/TelCloneManager.git
 cd TelCloneManager
 
 python3 -m venv venv
@@ -140,7 +140,7 @@ sudo pacman -Syu --needed \
   git \
   screen
 
-git clone https://github.com/farshid908/TelCloneManager.git
+git clone https://github.com/godofarak/TelCloneManager.git
 cd TelCloneManager
 
 python -m venv venv

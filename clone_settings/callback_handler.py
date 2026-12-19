@@ -1,6 +1,6 @@
 """Callback and text-input handlers for the aiogram Clone Manager bot."""
 
-__TCM_FILE_HASH__ = "clone_settings__callback_handler00008"
+__TCM_FILE_HASH__ = "clone_settings__callback_handler00010"
 
 
 import asyncio
@@ -58,22 +58,46 @@ def _progress_bar(percent):
     return build_progress_bar(percent, 100)
 
 
-async def _disconnect_clone_for_replacement(automation, clone_name):
-    """Close an old client before atomically replacing its session database."""
+async def _disconnect_session_for_replacement(automation, session_name):
+    """Close a live client before atomically replacing its session database."""
     for name, client in zip(
         getattr(automation, "clone_names", []),
         getattr(automation, "clone_clients", []),
     ):
-        if os.path.splitext(name)[0] == clone_name:
+        if os.path.splitext(name)[0] == session_name:
             try:
                 await client.disconnect()
             except Exception:
                 logger.debug(
                     "[SESSION] Could not disconnect %s before replacement",
-                    clone_name,
+                    session_name,
                     exc_info=True,
                 )
             return
+    commander_client = getattr(
+        automation, "commander_clients", {}
+    ).get(session_name)
+    if commander_client is not None:
+        try:
+            await commander_client.disconnect()
+        except Exception:
+            logger.debug(
+                "[SESSION] Could not disconnect %s before replacement",
+                session_name,
+                exc_info=True,
+            )
+    try:
+        from commander_manager import active_name
+        if (
+            active_name() == session_name
+            and getattr(automation, "main_client", None)
+        ):
+            await automation._safe_disconnect_main()
+    except Exception:
+        logger.debug(
+            "[SESSION] Could not disconnect Main before replacement",
+            exc_info=True,
+        )
 
 
 def _profile_apply_keyboard(mode, clone_idx, total):
@@ -328,13 +352,15 @@ async def _delete_private_input(message):
 
 
 async def _ask_main_phone(message, user_id):
-    set_pending_input(user_id, "session:phone_contact", {
-        "session_type": "main",
-    })
+    set_pending_input(user_id, "session:phone_contact", _main_session_creation_data())
     await message.answer(
         "Share your own phone number to create the Main session.",
         reply_markup=_main_contact_keyboard(),
     )
+
+
+def _main_session_creation_data():
+    return {"session_type": "main"}
 
 
 def _apply_api_credentials(automation, api_id, api_hash):
@@ -848,9 +874,11 @@ async def _handle_session_callback(query, data, automation):
                     ]),
                 )
             elif query.message is not None:
-                set_pending_input(owner_id, "session:phone_contact", {
-                    "session_type": "main",
-                })
+                set_pending_input(
+                    owner_id,
+                    "session:phone_contact",
+                    _main_session_creation_data(),
+                )
                 await query.message.answer(
                     "Share your own phone number to create the Main session.",
                     reply_markup=_main_contact_keyboard(),
@@ -925,7 +953,7 @@ async def _handle_session_callback(query, data, automation):
     try:
         target_name = pending.get("data", {}).get("target_name")
         if target_name:
-            await _disconnect_clone_for_replacement(automation, target_name)
+            await _disconnect_session_for_replacement(automation, target_name)
         result = await complete_session_creation(
         pending["data"]["session_id"],
         digits,
@@ -1211,9 +1239,11 @@ def register_callback_handlers(dispatcher):
                         return
                     api_id = pending["data"].get("api_id")
                     _apply_api_credentials(automation, api_id, api_hash)
-                    set_pending_input(user_id, "session:phone_contact", {
-                        "session_type": "main",
-                    })
+                    set_pending_input(
+                        user_id,
+                        "session:phone_contact",
+                        _main_session_creation_data(),
+                    )
                     await message.answer(
                         "API credentials saved. Share your own phone number to create the Main session.",
                         reply_markup=_main_contact_keyboard(),
@@ -1246,13 +1276,66 @@ def register_callback_handlers(dispatcher):
                     pending["type"] = "session:phone"
                     pending["data"]["phone_from_contact"] = True
                 if pending["type"] in {"session:phone", "session:phone_contact"}:
-                    from session_manager import start_session_creation
+                    from session_manager import is_phone_used, start_session_creation
                     phone = (
                         str(message.contact.phone_number)
                         if message.contact is not None
                         else (message.text or "").strip()
                     )
                     target = pending.get("target") or {}
+                    registered = is_phone_used(phone)
+                    target_name = pending.get("data", {}).get("target_name")
+                    # EXISTING_MAIN_SESSION_RECOVERY: reuse an authorized Main slot first.
+                    if (
+                        pending["data"].get("session_type") == "main"
+                        and registered
+                        and registered.get("type") == "main"
+                    ):
+                        registered_name = registered.get("name")
+                        try:
+                            from commander_manager import is_commander_name
+                            if registered_name and is_commander_name(registered_name):
+                                target_name = registered_name
+                                pending["data"]["target_name"] = registered_name
+                        except Exception:
+                            logger.debug(
+                                "[SESSION] Could not resolve registered Main slot",
+                                exc_info=True,
+                            )
+                    if (
+                        pending["data"].get("session_type") == "main"
+                        and target_name
+                        and registered
+                        and registered.get("type") == "main"
+                        and registered.get("name") == target_name
+                    ):
+                        from commander_manager import active_name
+                        recovery = (
+                            getattr(automation, "_recover_main_session", None)
+                            if active_name() == target_name
+                            else None
+                        )
+                        if recovery is not None:
+                            try:
+                                recovered = await recovery()
+                            except Exception:
+                                logger.exception(
+                                    "[SESSION] Existing Main session recovery failed"
+                                )
+                                recovered = False
+                            if recovered:
+                                clear_pending_input(user_id)
+                                try:
+                                    await message.delete()
+                                except Exception:
+                                    pass
+                                if status_message is not None:
+                                    await _delete_status_message(status_message)
+                                await message.answer(
+                                    "✅ Existing Main session reconnected.",
+                                    reply_markup=_remove_contact_keyboard(),
+                                )
+                                return
                     if status_message is not None:
                         loading_task = asyncio.create_task(
                             _animate_wait_for_code(status_message)
@@ -1298,6 +1381,12 @@ def register_callback_handlers(dispatcher):
                             "digits": "",
                             "phone": phone,
                         })
+                        await _delete_status_message(status_message)
+                        if pending.get("data", {}).get("phone_from_contact"):
+                            await message.answer(
+                                "Phone number received.",
+                                reply_markup=_remove_contact_keyboard(),
+                            )
                         if target.get("chat_id") and target.get("message_id"):
                             await message.bot.edit_message_text(
                                 chat_id=target["chat_id"],
@@ -1312,7 +1401,6 @@ def register_callback_handlers(dispatcher):
                                 "Code: `—`",
                                 reply_markup=_otp_keyboard(),
                             )
-                        await _delete_status_message(status_message)
                     else:
                         error_text = (
                             f"❌ {result.get('message', 'Could not send OTP')}\n\n"
@@ -1354,7 +1442,7 @@ def register_callback_handlers(dispatcher):
                     phone = pending.get("data", {}).get("phone", "")
                     target_name = pending.get("data", {}).get("target_name")
                     if target_name:
-                        await _disconnect_clone_for_replacement(
+                        await _disconnect_session_for_replacement(
                             automation, target_name
                         )
                     loading_text = (

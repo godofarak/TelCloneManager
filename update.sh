@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-REPOSITORY="${UPDATER_REPOSITORY:-https://github.com/farshid908/TelCloneManager}"
+REPOSITORY="${UPDATER_REPOSITORY:-https://github.com/godofarak/TelCloneManager}"
 BRANCH="${UPDATER_BRANCH:-main}"
 MAIN_SCREEN="${MAIN_SCREEN_NAME:-telegram}"
 PYTHON_BIN="${PYTHON_BIN:-}"

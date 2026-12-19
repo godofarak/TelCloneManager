@@ -6,7 +6,7 @@ The clone accounts continue to be controlled by the existing Telethon
 user clients on that same loop.
 """
 
-__TCM_FILE_HASH__ = "clone_settings__bot_core00008"
+__TCM_FILE_HASH__ = "clone_settings__bot_core00010"
 
 
 import asyncio
@@ -18,6 +18,7 @@ from typing import Optional
 from aiogram import Bot, Dispatcher, Router
 from aiogram.client.default import DefaultBotProperties
 from aiogram.filters import Command
+from aiogram.types import ReplyKeyboardRemove
 from telethon import events
 
 from config import CLONE_MANAGER_BOT_TOKEN, MAIN_USER_ID
@@ -166,13 +167,13 @@ async def _send_main_bootstrap_prompt(chat_id, automation):
     if _bot_client is None or chat_id is None:
         return False
 
-    from .callback_handler import _main_contact_keyboard, set_pending_input
+    from .callback_handler import clear_pending_input, set_pending_input
     import config
 
+    await _remove_reply_keyboard(chat_id)
     status = build_main_offline_status(automation)
+    from .utils.keyboards import make_inline_keyboard
     if not config.API_ID or not config.API_HASH:
-        from .utils.keyboards import make_inline_keyboard
-
         set_pending_input(chat_id, "session:api_id", {})
         await _bot_client.send_message(
             chat_id,
@@ -185,16 +186,35 @@ async def _send_main_bootstrap_prompt(chat_id, automation):
             ]),
         )
     else:
-        set_pending_input(chat_id, "session:phone_contact", {
-            "session_type": "main",
-        })
+        clear_pending_input(chat_id)
         await _bot_client.send_message(
             chat_id,
             status,
             parse_mode="Markdown",
-            reply_markup=_main_contact_keyboard(),
+            reply_markup=make_inline_keyboard([
+                [("Create Main session", "session:create:main")],
+                [("Cancel", "session:create:cancel")],
+            ]),
         )
     return True
+
+
+async def _remove_reply_keyboard(chat_id, bot=None):
+    """Remove a stale phone-share keyboard before showing a command response."""
+    sender = bot or _bot_client
+    if sender is None or chat_id is None:
+        return
+    try:
+        await sender.send_message(
+            chat_id,
+            "Keyboard cleared.",
+            reply_markup=ReplyKeyboardRemove(),
+        )
+    except Exception:
+        logger.warning(
+            "[CLONE-MGR] Could not remove the reply keyboard",
+            exc_info=True,
+        )
 
 
 def is_admin(user_id: int) -> bool:
@@ -319,6 +339,8 @@ async def _start_bot(automation):
 
     @command_router.message(Command("start"))
     async def _on_start(message):
+        # CLEAR_STALE_CONTACT_KEYBOARD: /start always dismisses old phone-share buttons.
+        await _remove_reply_keyboard(message.chat.id, message.bot)
         if is_temp_main_user(message.from_user.id if message.from_user else None):
             await message.answer("You are Temporary Main.")
             return
@@ -410,6 +432,7 @@ async def _start_bot(automation):
 
     @command_router.message(Command("menu"))
     async def _on_menu(message):
+        await _remove_reply_keyboard(message.chat.id, message.bot)
         if can_access_normal_menu(
             message.from_user.id if message.from_user else None
         ):

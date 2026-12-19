@@ -10,7 +10,7 @@ Handles:
   - Slot management (reuse deleted numbers)
 """
 
-__TCM_FILE_HASH__ = "session_manager00006"
+__TCM_FILE_HASH__ = "session_manager00007"
 
 
 import os
@@ -1108,9 +1108,13 @@ async def start_session_creation(
     
     
     
-    if target_name and (
-        session_type != "clone"
-        or not re.fullmatch(r"Clone\d+", str(target_name))
+    if target_name and not (
+        session_type == "clone" and re.fullmatch(r"Clone\d+", str(target_name))
+        or session_type == "main"
+        and (
+            str(target_name) == MAIN_SESSION_NAME
+            or re.fullmatch(r"commander\d+", str(target_name), re.IGNORECASE)
+        )
     ):
         return {"success": False, "message": "Invalid replacement session name"}
 
@@ -1125,7 +1129,12 @@ async def start_session_creation(
             ),
         }
 
-    if session_type == "main":
+    # MAIN_SESSION_REPLACEMENT: stage reauthorization separately, then replace on success.
+    if session_type == "main" and target_name:
+        name = str(target_name)
+        file_path = os.path.join(PENDING_DIR, f"{name}_replacement.session")
+        display_name = name
+    elif session_type == "main":
         name = get_next_main_name()
         if name == MAIN_SESSION_NAME and not os.path.exists(
             os.path.join(SESSIONS_DIR, f"{MAIN_SESSION_NAME}.session")
@@ -1317,9 +1326,13 @@ async def complete_session_creation(
         pass
 
     if pending.get("target_name"):
-        destination = os.path.join(
-            SESSIONS_DIR, f"{pending['target_name']}.session"
-        )
+        if pending["type"] == "main":
+            from commander_manager import path_for
+            destination = str(path_for(pending["target_name"]))
+        else:
+            destination = os.path.join(
+                SESSIONS_DIR, f"{pending['target_name']}.session"
+            )
         try:
             sidecars = ("-journal", "-wal", "-shm")
             for suffix in sidecars:
