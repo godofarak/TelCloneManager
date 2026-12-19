@@ -232,6 +232,11 @@ while IFS= read -r -d '' source_file; do
     fi
 done < <(find "${SOURCE_ROOT}" -type f \( -name '*.py' -o -name 'requirements.txt' \) -not -path '*/.*' -print0)
 
+if [[ -f "${SOURCE_ROOT}/update.sh" ]] \
+    && ! cmp -s -- "${SOURCE_ROOT}/update.sh" "${ROOT_DIR}/update.sh" 2>/dev/null; then
+    CHANGED_FILES+=("update.sh")
+fi
+
 if ! cmp -s -- "${SOURCE_ROOT}/hashforupdate" "${ROOT_DIR}/hashforupdate" 2>/dev/null; then
     CHANGED_FILES+=("hashforupdate")
 fi
@@ -291,7 +296,13 @@ for relative in "${CHANGED_FILES[@]}"; do
     source_file="${SOURCE_ROOT}/${relative}"
     destination="${ROOT_DIR}/${relative}"
     mkdir -p -- "$(dirname -- "${destination}")"
-    cp -p -- "${source_file}" "${destination}"
+    if [[ "${relative}" == "update.sh" ]]; then
+        temporary_destination="$(mktemp "${destination}.XXXXXX")"
+        cp -p -- "${source_file}" "${temporary_destination}"
+        mv -f -- "${temporary_destination}" "${destination}"
+    else
+        cp -p -- "${source_file}" "${destination}"
+    fi
 done
 
 progress "Restarting screen ${MAIN_SCREEN}..."
