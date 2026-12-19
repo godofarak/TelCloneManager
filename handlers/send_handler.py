@@ -2,7 +2,7 @@
 Send command handler with state persistence, bridge fallback, and Dclick support.
 """
 
-__TCM_FILE_HASH__ = "handlers__send_handler00015"
+__TCM_FILE_HASH__ = "handlers__send_handler00016"
 
 
 import asyncio
@@ -178,8 +178,11 @@ def _build_flags_display(parsed):
         flags.insert(0, f"send{parsed['send_count']}")
     if parsed["loop_interval"]:
         flags.append(f"loop{parsed['loop_interval']}")
-    if parsed.get("rep_chat_id") is not None:
-        flags.append(f"rep={parsed['rep_chat_id']}")
+    if parsed.get("rep_ids"):
+        flags.extend(
+            [f"rep={parsed['rep_ids'][0]}"]
+            + [f"or={user_id}" for user_id in parsed["rep_ids"][1:]]
+        )
     if parsed.get("reply_timeout") is not None:
         flags.append(f"t{parsed['reply_timeout']}")
     if parsed["button_text"]:
@@ -251,6 +254,7 @@ def register_send_handler(automation):
         delay = parsed["delay"]
         loop_interval = parsed["loop_interval"]
         rep_chat_id = parsed.get("rep_chat_id")
+        reply_sender_ids = parsed.get("rep_ids") or []
         reply_timeout = parsed.get("reply_timeout")
         button_text = parsed["button_text"]
         click_chain_delay = parsed.get("click_chain_delay")
@@ -334,6 +338,7 @@ def register_send_handler(automation):
             "delay": delay,
             "loop_interval": loop_interval,
             "rep_chat_id": rep_chat_id,
+            "rep_ids": reply_sender_ids,
             "reply_timeout": reply_timeout,
             "button_text": button_text,
             "click_chain_delay": click_chain_delay,
@@ -363,6 +368,7 @@ def register_send_handler(automation):
                 dclick_text,
                 dclick_delay,
                 rep_chat_id,
+                tuple(reply_sender_ids),
                 reply_timeout,
             ))
             scope = hashlib.sha256(scope_data.encode("utf-8")).hexdigest()
@@ -401,6 +407,7 @@ def register_send_handler(automation):
                     "dclick_text": dclick_text,
                     "dclick_delay": dclick_delay,
                     "rep_chat_id": rep_chat_id,
+                    "rep_ids": reply_sender_ids,
                     "reply_timeout": reply_timeout,
                     "no_trace": no_trace,
                 },
@@ -435,6 +442,7 @@ def register_send_handler(automation):
                     dclick_text=dclick_text,
                     dclick_delay=dclick_delay,
                     rep_chat_id=rep_chat_id,
+                    reply_sender_ids=reply_sender_ids,
                     reply_timeout=reply_timeout,
                     status_message=reply_msg,
                     initial_status_text=initial_status_text,
@@ -462,6 +470,7 @@ def register_send_handler(automation):
                     status_message=reply_msg,
                     initial_status_text=initial_status_text,
                     rep_chat_id=rep_chat_id,
+                    reply_sender_ids=reply_sender_ids,
                     reply_timeout=reply_timeout,
                     loop_id=make_loop_key(event.chat_id, text),
                     sender_order=params["sender_order"],
@@ -485,6 +494,7 @@ def register_send_handler(automation):
                 status_message=reply_msg,
                 initial_status_text=initial_status_text,
                 rep_chat_id=rep_chat_id,
+                reply_sender_ids=reply_sender_ids,
                 reply_timeout=reply_timeout,
             )
 
@@ -508,6 +518,7 @@ async def _execute_bounded_sends(
     dclick_text=None,
     dclick_delay=0,
     rep_chat_id=None,
+    reply_sender_ids=None,
     reply_timeout=None,
     status_message=None,
     initial_status_text=None,
@@ -687,6 +698,7 @@ async def _execute_bounded_sends(
                 dclick_text=dclick_text,
                 dclick_delay=dclick_delay,
                 rep_chat_id=rep_chat_id,
+                reply_sender_ids=reply_sender_ids,
                 reply_timeout=reply_timeout,
                 on_sent=_mark_sent,
                 on_actions_complete=_mark_actions_complete,
@@ -888,6 +900,7 @@ async def _execute_send_with_state(
     start_sender_index=0,
     sender_order=None,
     rep_chat_id=None,
+    reply_sender_ids=None,
     reply_timeout=None,
     on_sent=None,
     on_actions_complete=None,
@@ -950,6 +963,7 @@ async def _execute_send_with_state(
             selected_clients=clone_clients,
             selected_names=clone_names,
             rep_chat_id=rep_chat_id,
+            reply_sender_ids=reply_sender_ids,
             button_text=button_text,
             click_chain_delay=click_chain_delay,
             reply_timeout=reply_timeout if reply_timeout is not None else 10,
@@ -1160,6 +1174,7 @@ async def _send_loop(
     status_message=None,
     initial_status_text=None,
     rep_chat_id=None,
+    reply_sender_ids=None,
     reply_timeout=None,
     loop_id=None,
     sender_order=None,
@@ -1231,6 +1246,7 @@ async def _send_loop(
                     selected_clients=cycle_clients,
                     selected_names=cycle_names,
                     rep_chat_id=rep_chat_id,
+                    reply_sender_ids=reply_sender_ids,
                     button_text=button_text,
                     click_chain_delay=click_chain_delay,
                     reply_timeout=reply_timeout,
@@ -1384,6 +1400,7 @@ async def resume_all_loops(automation):
                         dclick_text=params.get("dclick_text"),
                         dclick_delay=params.get("dclick_delay", 0),
                         rep_chat_id=params.get("rep_chat_id"),
+                        reply_sender_ids=params.get("rep_ids"),
                         button_text=params.get("button_text"),
                         reply_timeout=params.get("reply_timeout"),
                         loop_id=key,
@@ -1408,6 +1425,7 @@ async def _execute_reply_chain_loop(
     selected_clients=None,
     selected_names=None,
     rep_chat_id=None,
+    reply_sender_ids=None,
     button_text=None,
     click_chain_delay=None,
     reply_timeout=None,
@@ -1429,12 +1447,6 @@ async def _execute_reply_chain_loop(
     exact message just sent before the next sender is allowed to start.
     ``delay`` is applied after that reply and before the next sender.
     """
-    if rep_chat_id != chat_target.chat_id:
-        logger.warning(
-            "[SEND] rep=%s does not match target chat %s; using target chat",
-            rep_chat_id, chat_target.chat_id,
-        )
-
     clients = selected_clients if selected_clients is not None else automation.clone_clients
     names = selected_names if selected_names is not None else automation.clone_names
     senders = []
@@ -1442,6 +1454,15 @@ async def _execute_reply_chain_loop(
         senders.append((automation.main_client, "Main"))
     senders.extend(zip(clients, names))
     if not senders:
+        return
+
+    accepted_sender_ids = {
+        int(user_id)
+        for user_id in (reply_sender_ids or [rep_chat_id])
+        if user_id is not None
+    }
+    if not accepted_sender_ids:
+        logger.error("[REP] Reply sender IDs are missing; stopping chain")
         return
 
     effective_on_sent = _make_loop_send_callback(loop_id, on_sent)
@@ -1467,7 +1488,7 @@ async def _execute_reply_chain_loop(
         pending_reply_ids = []
         reply_handler = _make_designated_reply_handler(
             reply_event, pending_reply_ids, chat_target.chat_id,
-            rep_chat_id, name,
+            accepted_sender_ids, name,
         )
         client.add_event_handler(
             reply_handler, events.NewMessage(chats=chat_target.chat_id),
@@ -1506,8 +1527,8 @@ async def _execute_reply_chain_loop(
             if sent.id in pending_reply_ids:
                 reply_event.set()
             logger.info(
-                '[REP] [%s] Waiting for sender %s to reply to msg_id=%s',
-                name, rep_chat_id, sent.id,
+                '[REP] [%s] Waiting for any of %s to reply to msg_id=%s',
+                name, sorted(accepted_sender_ids), sent.id,
             )
             if reply_timeout is None:
                 await reply_event.wait()
@@ -1535,7 +1556,7 @@ async def _execute_reply_chain_loop(
 
 
 def _make_designated_reply_handler(
-    matched, pending_reply_ids, chat_id, sender_id, session_name,
+    matched, pending_reply_ids, chat_id, sender_ids, session_name,
 ):
     """Build a handler that accepts only the configured exact reply."""
     async def _on_message(event):
@@ -1545,7 +1566,7 @@ def _make_designated_reply_handler(
             event_sender = event.sender_id
             event_reply_to = event.reply_to_msg_id
             if (
-                event_sender == sender_id
+                event_sender in sender_ids
                 and event_reply_to is not None
             ):
                 pending_reply_ids.append(event_reply_to)
@@ -1554,7 +1575,7 @@ def _make_designated_reply_handler(
                     return
                 logger.info(
                     "[REP] [%s] Received valid trigger reply from %s to msg_id=%s",
-                    session_name, sender_id, event_reply_to,
+                    session_name, event_sender, event_reply_to,
                 )
                 matched.set()
         except Exception:
@@ -1677,6 +1698,7 @@ async def resume_all_bounded_sends(automation):
                         dclick_text=params.get("dclick_text"),
                         dclick_delay=params.get("dclick_delay", 0),
                         rep_chat_id=params.get("rep_chat_id"),
+                        reply_sender_ids=params.get("rep_ids"),
                         reply_timeout=params.get("reply_timeout"),
                         status_message=status_message,
                         initial_status_text=state.get("initial_status_text"),

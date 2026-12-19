@@ -13,7 +13,7 @@ Supports all commands including:
     del, list, Dclick inside send, direct click, react with link
 """
 
-__TCM_FILE_HASH__ = "command_parser00002"
+__TCM_FILE_HASH__ = "command_parser00003"
 
 
 import re
@@ -64,7 +64,10 @@ STOP_CLICK_PATTERN = re.compile(
 ME_FLAG_PATTERN   = re.compile(r'(?P<flag>[+-]me)', re.IGNORECASE)
 DELAY_PATTERN     = re.compile(r'(?<![a-zA-Z])/(?P<delay>\d+)', re.IGNORECASE)
 LOOP_PATTERN      = re.compile(r'loop(?P<loop>\d+)', re.IGNORECASE)
-REP_PATTERN       = re.compile(r'(?<!\w)rep\s*=\s*(?P<chat_id>-?\d+)', re.IGNORECASE)
+REPLY_SENDER_PATTERN = re.compile(
+    r'(?<!\w)(?:rep|or)\s*=\s*(?P<user_id>-?\d+)',
+    re.IGNORECASE,
+)
 REPLY_TIMEOUT_PATTERN = re.compile(r'(?<!\w)t(?P<seconds>\d+)(?!\w)', re.IGNORECASE)
 LOOP_FLAG_PATTERN = re.compile(r'\bloop\b(?!\d)', re.IGNORECASE)
 NO_TRACE_PATTERN  = re.compile(r'-n\b', re.IGNORECASE)
@@ -335,6 +338,7 @@ def parse_send_command(raw):
     delay = 0
     loop_interval = None
     rep_chat_id = None
+    rep_ids = []
     reply_timeout = None
     button_text = None
     reply_text = None
@@ -365,9 +369,12 @@ def parse_send_command(raw):
     if lf:
         loop_interval = int(lf.group("loop"))
 
-    rep_match = REP_PATTERN.search(outer_flags)
-    if rep_match:
-        rep_chat_id = int(rep_match.group("chat_id"))
+    rep_ids = list(dict.fromkeys(
+        int(match.group("user_id"))
+        for match in REPLY_SENDER_PATTERN.finditer(outer_flags)
+    ))
+    if rep_ids:
+        rep_chat_id = rep_ids[0]
 
     timeout_match = REPLY_TIMEOUT_PATTERN.search(outer_flags)
     if timeout_match:
@@ -405,6 +412,7 @@ def parse_send_command(raw):
         "delay": delay,
         "loop_interval": loop_interval,
         "rep_chat_id": rep_chat_id,
+        "rep_ids": rep_ids,
         "reply_timeout": reply_timeout,
         "button_text": button_text,
         "reply_text": reply_text,
