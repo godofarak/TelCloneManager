@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# __TCM_FILE_HASH__ = "shell00001"
+__TCM_FILE_HASH__="shell00002"
 set -Eeuo pipefail
 
 launch_mode() {
@@ -162,6 +162,14 @@ if ((bot_result == 1)); then
     screen -S updater -X quit >/dev/null 2>&1 || true
     stop_script_processes updater.py
     exit 1
+fi
+
+if [[ "${1:-}" == "--restart" ]]; then
+    if ((bot_was_running)) && ! restart_bot; then
+        echo "Bot restart failed. Check $ROOT_DIR/logs/telegram.log" >&2
+        exit 1
+    fi
+    exit 0
 fi
 
 show_loading="yes"
@@ -402,9 +410,9 @@ local_hash() {
     if [[ "${file}" == "requirements.txt" ]]; then
         sed -n 's/^# TCM_REQUIREMENTS_HASH=\([0-9]\{10\}\)$/\1/p' "${root}/${file}" | head -n 1
     elif [[ "${file}" == "shell.sh" ]]; then
-        sed -n 's/^# __TCM_FILE_HASH__ = "\([[:alnum:]_]*\)"$/\1/p' "${root}/${file}" | head -n 1
+        sed -n 's/^__TCM_FILE_HASH__[[:space:]]*=[[:space:]]*"\([[:alnum:]_]*\)"$/\1/p' "${root}/${file}" | head -n 1
     else
-        sed -n 's/^__TCM_FILE_HASH__ = "\([[:alnum:]_]*\)"$/\1/p' "${root}/${file}" | head -n 1
+        sed -n 's/^__TCM_FILE_HASH__[[:space:]]*=[[:space:]]*"\([[:alnum:]_]*\)"$/\1/p' "${root}/${file}" | head -n 1
     fi
 }
 
@@ -686,6 +694,7 @@ if (($#)); then
 fi
 case "$mode" in
     launch) launch_mode "$@" ;;
+    restart) launch_mode --restart ;;
     update) update_mode "$@" ;;
-    *) printf 'Usage: %s {launch|update}\n' "$0" >&2; exit 2 ;;
+    *) printf 'Usage: %s {launch|restart|update}\n' "$0" >&2; exit 2 ;;
 esac

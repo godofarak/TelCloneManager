@@ -14,7 +14,7 @@ Features:
   - Graceful shutdown
 """
 
-__TCM_FILE_HASH__ = "main00025"
+__TCM_FILE_HASH__ = "main00026"
 
 import os
 import sys
@@ -1436,6 +1436,14 @@ class TelegramAutomation:
             return
         try:
             main_user = await self.main_client.get_me()
+            if MAIN_USER_ID is not None and int(main_user.id) != int(MAIN_USER_ID):
+                self._admin_user_id = MAIN_USER_ID
+                logger.error(
+                    "[AUTH] Connected Main account ID %s does not match configured admin ID %s",
+                    main_user.id,
+                    MAIN_USER_ID,
+                )
+                return
             self._admin_user_id = main_user.id
             logger.info(
                 "[AUTH] Main account is the sole admin: ID %s",
