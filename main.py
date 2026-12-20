@@ -14,7 +14,7 @@ Features:
   - Graceful shutdown
 """
 
-__TCM_FILE_HASH__ = "main00024"
+__TCM_FILE_HASH__ = "main00025"
 
 import os
 import sys
@@ -22,7 +22,7 @@ import subprocess
 
 if __name__ == "__main__":
     base_dir = os.path.dirname(os.path.abspath(__file__))
-    launcher = os.path.join(base_dir, "launch.sh")
+    launcher = os.path.join(base_dir, "shell.sh")
     if not os.path.isfile(launcher):
         print(f"Launcher script not found: {launcher}", file=sys.stderr)
         raise SystemExit(1)
@@ -30,7 +30,7 @@ if __name__ == "__main__":
     launch_env["TCM_PYTHON_EXECUTABLE"] = sys.executable
     try:
         exit_code = subprocess.call(
-            ["bash", launcher], cwd=base_dir, env=launch_env
+            ["bash", launcher, "launch"], cwd=base_dir, env=launch_env
         )
     except KeyboardInterrupt:
         exit_code = 130

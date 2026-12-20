@@ -2,7 +2,7 @@
 
 """Safe GitHub updater and Telegram update notifier for TelCloneManager."""
 
-__TCM_FILE_HASH__ = "updater_clean00005"
+__TCM_FILE_HASH__ = "updater_clean00006"
 
 import asyncio
 import base64
@@ -288,7 +288,7 @@ def _source_files(directory):
         relative = path.relative_to(directory)
         if any(part.startswith(".") for part in relative.parts):
             continue
-        if path.suffix == ".py" or path.name == "requirements.txt":
+        if path.suffix == ".py" or path.name in {"requirements.txt", "shell.sh", "hashforupdate"}:
             result.append(relative)
     return result
 
@@ -454,7 +454,8 @@ async def _run_update_script(bot, request):
     try:
         process = await asyncio.create_subprocess_exec(
             "bash",
-            str(ROOT / "update.sh"),
+            str(ROOT / "shell.sh"),
+            "update",
             cwd=str(ROOT),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
