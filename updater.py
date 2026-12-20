@@ -2,7 +2,7 @@
 
 """Safe GitHub updater and Telegram update notifier for TelCloneManager."""
 
-__TCM_FILE_HASH__ = "updater00008"
+__TCM_FILE_HASH__ = "updater00009"
 
 import asyncio
 import base64
@@ -159,24 +159,48 @@ def _save_json(path, value):
     os.replace(temporary, path)
 
 
+def _dotenv_admin_api_token():
+    try:
+        lines = (ROOT / ".env").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return ""
+    for line in lines:
+        if line.lstrip().startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        if key.strip() == "ADMIN_API_TOKEN":
+            return value.strip().strip("\"'")
+    return ""
+
+
 def _api_call(path, method="GET", payload=None, timeout=20):
+    global ADMIN_API_TOKEN
     body = None
     if payload is not None:
         body = json.dumps(payload).encode("utf-8")
-    request = Request(
-        ADMIN_API_URL + path,
-        data=body,
-        method=method,
-        headers={
-            "Authorization": f"Bearer {ADMIN_API_TOKEN}",
-            "Content-Type": "application/json",
-        },
-    )
-    try:
-        with urlopen(request, timeout=timeout) as response:
-            return json.loads(response.read().decode("utf-8", "replace"))
-    except Exception as exc:
-        return {"error": str(exc)}
+    for attempt in range(2):
+        request = Request(
+            ADMIN_API_URL + path,
+            data=body,
+            method=method,
+            headers={
+                "Authorization": f"Bearer {ADMIN_API_TOKEN}",
+                "Content-Type": "application/json",
+            },
+        )
+        try:
+            with urlopen(request, timeout=timeout) as response:
+                return json.loads(response.read().decode("utf-8", "replace"))
+        except HTTPError as exc:
+            if exc.code == 401 and attempt == 0:
+                refreshed_token = _dotenv_admin_api_token()
+                if refreshed_token and refreshed_token != ADMIN_API_TOKEN:
+                    ADMIN_API_TOKEN = refreshed_token
+                    continue
+            return {"error": str(exc)}
+        except Exception as exc:
+            return {"error": str(exc)}
+    return {"error": "HTTP Error 401: UNAUTHORIZED"}
 
 
 def _github_request(path):
