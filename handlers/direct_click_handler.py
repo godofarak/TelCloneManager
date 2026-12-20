@@ -10,7 +10,7 @@ Handler for direct click commands:
   -n flag: auto-delete command message
 """
 
-__TCM_FILE_HASH__ = "handlers__direct_click_handler00002"
+__TCM_FILE_HASH__ = "handlers__direct_click_handler00003"
 
 
 import asyncio
@@ -361,7 +361,7 @@ async def _repeat_sessions(automation, clones_raw, target_msg=None):
     """Choose the target message owner for clickN() repeat commands.
 
     Empty parentheses mean: use the clone that authored the replied-to
-    message. Explicit parentheses retain clone-selector behavior.
+    message. 'm' selects Main; other explicit selectors select clones.
     """
     if not clones_raw or not clones_raw.strip():
         owner_index = await _find_reply_owner_clone(automation, target_msg)
@@ -371,6 +371,12 @@ async def _repeat_sessions(automation, clones_raw, target_msg=None):
             automation.clone_clients[owner_index],
             automation.clone_names[owner_index],
         )]
+
+    if clones_raw.strip().lower() == "m":
+        main_client = getattr(automation, "main_client", None)
+        if main_client is None:
+            return []
+        return [(main_client, "Main")]
 
     if clones_raw and clones_raw.strip():
         selected = _parse_clone_selector(clones_raw)
@@ -786,7 +792,7 @@ def register_direct_click_handler(automation):
         if not event.is_reply:
             warn = await event.reply(
                 "⚠️ Reply to the target message.\n"
-                'Example: `5click(2) /5 "A1"`'
+                'Examples: `5click(2) /5 "A1"` or `click5(m) /10 "A1"`'
             )
             asyncio.create_task(_auto_delete_after(
                 automation.main_client, event.chat_id,
