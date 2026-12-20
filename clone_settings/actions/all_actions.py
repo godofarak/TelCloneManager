@@ -1,6 +1,6 @@
 """Clone membership listing and selective join/leave actions."""
 
-__TCM_FILE_HASH__ = "clone_settings__actions__all_actions00002"
+__TCM_FILE_HASH__ = "clone_settings__actions__all_actions00003"
 
 import asyncio
 import html
@@ -31,6 +31,9 @@ from ..utils.keyboards import make_inline_keyboard
 PAGE_SIZE = 5
 _IGNORED_MEMBERSHIP_CHAT_IDS = {-5217418244}
 _reports = {}
+_selected_actions = {}
+_selection_pages = {}
+_running_actions = set()
 logger = logging.getLogger("CloneManager")
 _JOIN_LINK_RE = re.compile(
     r"https?://t\.me/(?:joinchat/|\+)[A-Za-z0-9_-]+|"
@@ -151,35 +154,86 @@ async def _find_join_link(client, entity):
         return None
 
 
-async def scan_memberships(automation):
+def _selected_for(user_id):
+    return _selected_actions.setdefault(user_id, {})
+
+
+def has_selected_membership_actions(user_id):
+    return bool(_selected_actions.get(user_id))
+
+
+async def scan_memberships(automation, progress=None):
     memberships = {}
-    for clone_index, client, _ in _clone_records(automation):
-        async for dialog in client.iter_dialogs():
-            entity = dialog.entity
-            if not _is_group_or_channel_dialog(dialog):
-                continue
-            if _is_bridge_entity(entity):
-                continue
-            key = _chat_key(entity)
-            item = memberships.setdefault(
-                key,
-                {
-                    "entity": entity,
-                    "client": client,
-                    "title": getattr(entity, "title", str(entity.id)),
-                    "clones": [],
-                    "clone_entities": {},
-                    "join_link": None,
-                },
+    clone_records = list(_clone_records(automation))
+    total = len(clone_records)
+    for position, (clone_index, client, name) in enumerate(clone_records):
+        dialogs_seen = 0
+        if progress is not None:
+            progress.update({
+                "done": position,
+                "current": name,
+                "dialogs": 0,
+            })
+        try:
+            async for dialog in client.iter_dialogs():
+                dialogs_seen += 1
+                if progress is not None:
+                    progress["dialogs"] = dialogs_seen
+                entity = dialog.entity
+                if not _is_group_or_channel_dialog(dialog):
+                    continue
+                if _is_bridge_entity(entity):
+                    continue
+                key = _chat_key(entity)
+                item = memberships.setdefault(
+                    key,
+                    {
+                        "entity": entity,
+                        "client": client,
+                        "title": getattr(entity, "title", str(entity.id)),
+                        "clones": [],
+                        "clone_entities": {},
+                        "join_link": None,
+                    },
+                )
+                if clone_index not in item["clones"]:
+                    item["clones"].append(clone_index)
+                    item["clone_entities"][clone_index] = entity
+        except Exception as exc:
+            logger.warning(
+                "[MEMBERSHIP] %s scan failed: %s",
+                name,
+                type(exc).__name__,
+                exc_info=True,
             )
-            if clone_index not in item["clones"]:
-                item["clones"].append(clone_index)
-                item["clone_entities"][clone_index] = entity
+            if progress is not None:
+                progress.setdefault("completed", []).append(
+                    f"{name}: unavailable ({type(exc).__name__})"
+                )
+        else:
+            if progress is not None:
+                progress.setdefault("completed", []).append(
+                    f"{name}: checked {dialogs_seen} dialogs"
+                )
+        if progress is not None:
+            progress.update({
+                "done": position + 1,
+                "current": None,
+                "dialogs": 0,
+            })
 
     main_client = getattr(automation, "main_client", None)
     if main_client is not None:
+        if progress is not None:
+            progress.update({
+                "done": total,
+                "current": "Main",
+                "dialogs": 0,
+            })
         try:
             async for dialog in main_client.iter_dialogs():
+                if progress is not None:
+                    progress["dialogs"] += 1
                 entity = dialog.entity
                 if not _is_group_or_channel_dialog(dialog):
                     continue
@@ -193,6 +247,8 @@ async def scan_memberships(automation):
                 "[MEMBERSHIP] Main account dialog scan failed",
                 exc_info=True,
             )
+        if progress is not None:
+            progress["current"] = None
 
     items = sorted(memberships.values(), key=lambda item: str(item["title"]).lower())
     for item in items:
@@ -221,18 +277,25 @@ def _render_item(item, number, total_clones):
     )
 
 
-def _report_keyboard(items, page, total_clones):
+def _report_keyboard(items, page, total_clones, user_id=None):
     total_pages = max(1, (len(items) + PAGE_SIZE - 1) // PAGE_SIZE)
     page = max(1, min(page, total_pages))
     start = (page - 1) * PAGE_SIZE
     rows = []
+    selections = _selected_actions.get(user_id, {})
     for offset, item in enumerate(items[start:start + PAGE_SIZE], start=1):
         number = start + offset
         row = [(str(number), "noop")]
         if item["clones"]:
-            row.append(("Left🔻", f"all:left:{page}:{number - 1}"))
+            selected = selections.get(number - 1) == "left"
+            label = "Left"
+            row.append((label, f"all:left:{page}:{number - 1}", "primary")
+                       if selected else (label, f"all:left:{page}:{number - 1}"))
         if item.get("join_link") and len(item["clones"]) < total_clones:
-            row.append(("join🔺", f"all:join:{page}:{number - 1}"))
+            selected = selections.get(number - 1) == "join"
+            label = "Join"
+            row.append((label, f"all:join:{page}:{number - 1}", "primary")
+                       if selected else (label, f"all:join:{page}:{number - 1}"))
         rows.append(row)
     navigation = []
     if page > 1:
@@ -243,11 +306,14 @@ def _report_keyboard(items, page, total_clones):
     if page < total_pages:
         navigation.append(("Next", f"all:page:{page + 1}"))
     rows.append(navigation)
-    rows.append([("Main Menu〽️", "menu:main")])
+    if selections:
+        rows.append([("Action", "all:action:open", "primary")])
+    rows.append([("Main menu", "menu:main")])
     return make_inline_keyboard(rows)
 
 
-def render_report(items, page, total_clones):
+def render_report(items, page, total_clones, user_id=None):
+    selection_count = len(_selected_actions.get(user_id, {}))
     if not items:
         text = (
             f"Total clones: {total_clones}\n"
@@ -262,12 +328,14 @@ def render_report(items, page, total_clones):
             "Groups/channels and clone memberships:",
             "",
         ]
+        if selection_count:
+            lines.insert(1, f"Selected actions: {selection_count}")
         body = "\n----------------------\n".join(
             _render_item(item, start + index + 1, total_clones)
             for index, item in enumerate(visible)
         )
         text = "\n".join(lines) + body
-    return text, _report_keyboard(items, page, total_clones)
+    return text, _report_keyboard(items, page, total_clones, user_id)
 
 
 def _prompt_keyboard(action):
@@ -298,6 +366,85 @@ async def _edit_callback(event, text, keyboard):
             text, reply_markup=keyboard, parse_mode="HTML"
         )
     return await event.edit(text, buttons=keyboard)
+
+
+def _membership_scan_text(progress, frame):
+    total = int(progress.get("total", 0))
+    done = int(progress.get("done", 0))
+    percent = int(done * 100 / total) if total else 100
+    lines = [
+        f"Checking clone memberships{'.' * (frame % 4)}",
+        f"{build_progress_bar(percent, 100)}  {done}/{total} clones checked",
+    ]
+    current = progress.get("current")
+    if current:
+        dialogs = int(progress.get("dialogs", 0))
+        lines.extend(["", f"{current}: checking ({dialogs} dialogs scanned)"])
+    completed = progress.get("completed", [])
+    if completed:
+        lines.append("")
+        lines.extend(completed)
+    return "\n".join(lines)
+
+
+async def _animate_membership_scan(event, progress):
+    frame = 0
+    while True:
+        try:
+            await _edit_callback(
+                event,
+                _membership_scan_text(progress, frame),
+                None,
+            )
+        except Exception:
+            logger.debug("[MEMBERSHIP] Progress animation stopped", exc_info=True)
+            return
+        frame += 1
+        await asyncio.sleep(0.8)
+
+
+async def _scan_with_progress(event, automation):
+    total = len(list(_clone_records(automation)))
+    progress = {
+        "total": total,
+        "done": 0,
+        "current": None,
+        "dialogs": 0,
+        "completed": [],
+    }
+    animation = asyncio.create_task(_animate_membership_scan(event, progress))
+    try:
+        return await scan_memberships(automation, progress)
+    finally:
+        animation.cancel()
+        await asyncio.gather(animation, return_exceptions=True)
+
+
+def _action_confirmation_keyboard(page):
+    return make_inline_keyboard([[
+        ("Yes", f"all:action:yes:{page}", "success"),
+        ("No", f"all:action:no:{page}", "danger"),
+    ]])
+
+
+def _main_menu_confirmation_keyboard():
+    return make_inline_keyboard([[
+        ("Yes", "all:main:yes", "success"),
+        ("No", "all:main:no", "danger"),
+    ]])
+
+
+async def confirm_main_menu_exit(event):
+    user_id = event.sender_id
+    if not has_selected_membership_actions(user_id):
+        return False
+    await _edit_callback(
+        event,
+        "You are going to the main menu. Are you sure?",
+        _main_menu_confirmation_keyboard(),
+    )
+    await event.answer()
+    return True
 
 
 async def _answer_new_message(event, text, keyboard):
@@ -535,25 +682,190 @@ async def _run_membership_action(
     )
     fresh_items = await scan_memberships(automation)
     _reports[owner_id] = fresh_items
-    text, keyboard = render_report(fresh_items, 1, len(automation.clone_clients))
+    text, keyboard = render_report(
+        fresh_items, 1, len(automation.clone_clients), owner_id
+    )
     await _edit_new_message(checking_message, text, keyboard)
+
+
+async def _run_selected_actions(event, automation, user_id, page):
+    selections = dict(_selected_actions.get(user_id, {}))
+    items = _reports.get(user_id, [])
+    clone_records = {
+        number: (client, name)
+        for number, client, name in _clone_records(automation)
+    }
+    active_numbers = sorted(clone_records)
+    operations = []
+    summary = {"joined": 0, "left": 0, "already": 0, "failed": 0}
+
+    for item_index, action in sorted(selections.items()):
+        if not 0 <= item_index < len(items):
+            summary["failed"] += 1
+            continue
+        item = items[item_index]
+        current_members = set(item.get("clones", []))
+        if action == "join":
+            already = current_members.intersection(active_numbers)
+            targets = [number for number in active_numbers if number not in current_members]
+            summary["already"] += len(already)
+        else:
+            targets = sorted(current_members)
+        operations.append((item, action, targets))
+
+    total_work = sum(len(targets) for _, _, targets in operations)
+    completed = 0
+    for operation_index, (item, action, targets) in enumerate(operations, start=1):
+        title = str(item.get("title", "Unknown group"))
+        if action == "left" and _is_bridge_entity(item["entity"]):
+            summary["failed"] += max(1, len(targets))
+            completed += len(targets)
+            continue
+        if not targets:
+            continue
+        for clone_index in targets:
+            record = clone_records.get(clone_index)
+            if record is None:
+                summary["failed"] += 1
+                completed += 1
+                continue
+            client, name = record
+            status = "Joining" if action == "join" else "Leaving"
+            percent = int(completed * 100 / max(1, total_work))
+            await _edit_callback(
+                event,
+                f"Applying selected actions…\n"
+                f"Action {operation_index}/{len(operations)}: "
+                f"{action.title()} {html.escape(title)}\n"
+                f"{status}: {html.escape(str(name))}\n"
+                f"{build_progress_bar(percent, 100)}  {completed}/{total_work} clones",
+                None,
+            )
+            try:
+                if action == "join":
+                    result = await _join_one(client, item, clone_index)
+                else:
+                    result = await _leave_one(
+                        client,
+                        item,
+                        item.get("clone_entities", {}).get(clone_index),
+                        clone_index,
+                    )
+                if result == "success":
+                    summary["joined" if action == "join" else "left"] += 1
+                elif result == "already":
+                    summary["already"] += 1
+                elif result == "skipped":
+                    summary["failed"] += 1
+                else:
+                    summary["failed"] += 1
+            except Exception as exc:
+                summary["failed"] += 1
+                logger.warning(
+                    "[MEMBERSHIP] %s failed for %s: %s",
+                    action,
+                    name,
+                    type(exc).__name__,
+                    exc_info=True,
+                )
+            completed += 1
+
+    _selected_actions.pop(user_id, None)
+    _selection_pages.pop(user_id, None)
+    summary_text = (
+        "Selected actions completed.\n"
+        f"Joined: {summary['joined']} | Left: {summary['left']} | "
+        f"Already in desired state: {summary['already']} | "
+        f"Failed: {summary['failed']}"
+    )
+    try:
+        refreshed_items = await _scan_with_progress(event, automation)
+    except Exception as exc:
+        logger.error("[MEMBERSHIP] Refresh after selected actions failed", exc_info=True)
+        await _edit_callback(
+            event,
+            summary_text + f"\n\nRefresh failed: {type(exc).__name__}",
+            None,
+        )
+        return
+
+    _reports[user_id] = refreshed_items
+    total_pages = max(1, (len(refreshed_items) + PAGE_SIZE - 1) // PAGE_SIZE)
+    page = max(1, min(page, total_pages))
+    report_text, keyboard = render_report(
+        refreshed_items,
+        page,
+        len(automation.clone_clients),
+        user_id,
+    )
+    await _edit_callback(event, summary_text + "\n\n" + report_text, keyboard)
 
 
 async def handle_all_callback(event, data, automation, set_pending_input, clear_pending_input):
     user_id = event.sender_id
     total = len(getattr(automation, "clone_clients", []))
     if data == "menu:all":
-        await event.edit("Checking clone memberships...", buttons=None)
-        items = await scan_memberships(automation)
-        _reports[user_id] = items
-        text, keyboard = render_report(items, 1, total)
-        await _edit_callback(event, text, keyboard)
         await event.answer()
+        items = await _scan_with_progress(event, automation)
+        _reports[user_id] = items
+        text, keyboard = render_report(items, 1, total, user_id)
+        await _edit_callback(event, text, keyboard)
         return
     if data.startswith("all:page:"):
         page = int(data.rsplit(":", 1)[1])
+        _selection_pages[user_id] = page
         items = _reports.get(user_id, [])
-        text, keyboard = render_report(items, page, total)
+        text, keyboard = render_report(items, page, total, user_id)
+        await _edit_callback(event, text, keyboard)
+        await event.answer()
+        return
+    if data == "all:action:open":
+        selections = _selected_actions.get(user_id, {})
+        if not selections:
+            await event.answer("Select at least one Join or Left action first.", alert=True)
+            return
+        page = _selection_pages.get(user_id, 1)
+        await _edit_callback(
+            event,
+            f"Are you sure you want to perform the {len(selections)} selected action(s)?",
+            _action_confirmation_keyboard(page),
+        )
+        await event.answer()
+        return
+    action_confirmation = re.fullmatch(r"all:action:(yes|no):(\d+)", data)
+    if action_confirmation:
+        action, page = action_confirmation.group(1), int(action_confirmation.group(2))
+        if action == "no":
+            items = _reports.get(user_id, [])
+            text, keyboard = render_report(items, page, total, user_id)
+            await _edit_callback(event, text, keyboard)
+            await event.answer("No actions performed. Your selections are kept.")
+            return
+        if user_id in _running_actions:
+            await event.answer("Selected actions are already running.", alert=True)
+            return
+        if not has_selected_membership_actions(user_id):
+            await event.answer("No selected actions remain.", alert=True)
+            return
+        _running_actions.add(user_id)
+        await event.answer()
+        try:
+            await _run_selected_actions(event, automation, user_id, page)
+        finally:
+            _running_actions.discard(user_id)
+        return
+    if data == "all:main:no":
+        page = _selection_pages.get(user_id, 1)
+        items = _reports.get(user_id, [])
+        text, keyboard = render_report(items, page, total, user_id)
+        await _edit_callback(event, text, keyboard)
+        await event.answer("Selections are kept.")
+        return
+    if data == "all:main:yes":
+        _selected_actions.pop(user_id, None)
+        _selection_pages.pop(user_id, None)
+        from ..menus.main_menu import build_main_menu
+        text, keyboard = build_main_menu(automation, user_id=user_id)
         await _edit_callback(event, text, keyboard)
         await event.answer()
         return
@@ -580,7 +892,7 @@ async def handle_all_callback(event, data, automation, set_pending_input, clear_
         clear_pending_input(user_id)
         items = _reports.get(user_id, [])
         page = pending.get("data", {}).get("page", 1) if pending else 1
-        text, keyboard = render_report(items, page, total)
+        text, keyboard = render_report(items, page, total, user_id)
         await _edit_callback(event, text, keyboard)
         await event.answer()
         return
@@ -595,13 +907,19 @@ async def handle_all_callback(event, data, automation, set_pending_input, clear_
         if action == "join" and not item.get("join_link"):
             await event.answer("No join link was found.", alert=True)
             return
-        set_pending_input(
-            user_id,
-            f"all:{action}_selection",
-            {"item_index": item_index, "page": page},
-        )
-        await _edit_callback(event, _prompt_text(action, total), _prompt_keyboard(action))
-        await event.answer()
+        selections = _selected_for(user_id)
+        if selections.get(item_index) == action:
+            selections.pop(item_index, None)
+            result_text = "Selection cleared."
+        else:
+            selections[item_index] = action
+            result_text = f"{action.title()} action selected."
+        if not selections:
+            _selected_actions.pop(user_id, None)
+        _selection_pages[user_id] = page
+        text, keyboard = render_report(items, page, total, user_id)
+        await _edit_callback(event, text, keyboard)
+        await event.answer(result_text)
         return
     await event.answer("Unknown membership action", alert=True)
 

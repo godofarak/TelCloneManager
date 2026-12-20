@@ -1,6 +1,6 @@
 """aiogram inline keyboard builders used by the Clone Manager."""
 
-__TCM_FILE_HASH__ = "clone_settings__utils__keyboards00002"
+__TCM_FILE_HASH__ = "clone_settings__utils__keyboards00003"
 
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
@@ -42,6 +42,22 @@ def make_inline_keyboard(rows):
                         InlineKeyboardButton(
                             text=str(label),
                             callback_data=str(value)[:64],
+                            style=str(button_type),
+                        )
+                    )
+            elif len(item) == 4:
+                label, value, button_type, style = item
+                label = _normalize_button_label(label)
+                if button_type == "url":
+                    button_row.append(
+                        InlineKeyboardButton(text=str(label), url=str(value))
+                    )
+                else:
+                    button_row.append(
+                        InlineKeyboardButton(
+                            text=str(label),
+                            callback_data=str(value)[:64],
+                            style=str(style),
                         )
                     )
 

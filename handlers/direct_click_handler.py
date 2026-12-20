@@ -10,7 +10,7 @@ Handler for direct click commands:
   -n flag: auto-delete command message
 """
 
-__TCM_FILE_HASH__ = "handlers__direct_click_handler00003"
+__TCM_FILE_HASH__ = "handlers__direct_click_handler00004"
 
 
 import asyncio
@@ -305,8 +305,8 @@ def _build_session_list(automation, clone_indices, include_main):
     return sessions
 
 
-async def _find_reply_owner_clone(automation, target_msg):
-    """Find the clone that authored the message being replied to."""
+async def _find_reply_owner_session(automation, target_msg):
+    """Find the connected Main or Clone account that authored the target."""
     owner_id = getattr(target_msg, "sender_id", None)
     if getattr(target_msg, "reply_to_msg_id", None):
         try:
@@ -317,11 +317,17 @@ async def _find_reply_owner_clone(automation, target_msg):
     if owner_id is None:
         return None
 
-    for index, client in enumerate(automation.clone_clients):
+    main_client = getattr(automation, "main_client", None)
+    sessions = []
+    if main_client is not None:
+        sessions.append((main_client, "Main"))
+    sessions.extend(zip(automation.clone_clients, automation.clone_names))
+
+    for client, session_name in sessions:
         try:
             me = await client.get_me()
             if me and me.id == owner_id:
-                return index
+                return client, session_name
         except Exception:
             continue
     return None
@@ -360,17 +366,12 @@ async def _repeat_click_on_message(
 async def _repeat_sessions(automation, clones_raw, target_msg=None):
     """Choose the target message owner for clickN() repeat commands.
 
-    Empty parentheses mean: use the clone that authored the replied-to
-    message. 'm' selects Main; other explicit selectors select clones.
+    Empty parentheses mean: use the Main or Clone account that authored the
+    replied-to message. 'm' selects Main; numeric selectors select clones.
     """
     if not clones_raw or not clones_raw.strip():
-        owner_index = await _find_reply_owner_clone(automation, target_msg)
-        if owner_index is None:
-            return []
-        return [(
-            automation.clone_clients[owner_index],
-            automation.clone_names[owner_index],
-        )]
+        owner = await _find_reply_owner_session(automation, target_msg)
+        return [owner] if owner is not None else []
 
     if clones_raw.strip().lower() == "m":
         main_client = getattr(automation, "main_client", None)
@@ -593,25 +594,21 @@ def register_direct_click_handler(automation):
                         [event.id, warn.id], CLICK_AUTO_DELETE_DELAY,
                     ))
                     return
-                owner_index = await _find_reply_owner_clone(
+                owner = await _find_reply_owner_session(
                     automation, target_msg
                 )
-                if owner_index is None:
+                if owner is None:
                     warn = await event.reply(
-                        "⚠️ Could not identify which clone authored this message."
+                        "⚠️ Could not identify which connected account authored this message."
                     )
                     asyncio.create_task(_auto_delete_after(
                         automation.main_client, event.chat_id,
                         [event.id, warn.id], CLICK_AUTO_DELETE_DELAY,
                     ))
                     return
-                sessions = [(
-                    automation.clone_clients[owner_index],
-                    automation.clone_names[owner_index],
-                )]
+                sessions = [owner]
                 logger.info(
-                    "[CLICK-DIRECT] click() selected %s",
-                    automation.clone_names[owner_index],
+                    "[CLICK-DIRECT] click() selected %s", owner[1],
                 )
             elif edit_count is not None and clones_raw and clones_raw.strip().isdigit():
                 
