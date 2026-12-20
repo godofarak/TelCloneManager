@@ -1,6 +1,6 @@
 """Terminal hotkeys for changing the configured bot administrator and token."""
 
-__TCM_FILE_HASH__ = "terminal_controls00007"
+__TCM_FILE_HASH__ = "terminal_controls00008"
 
 import asyncio
 import logging
@@ -51,7 +51,6 @@ class TerminalControls:
             handler.emit = emit_with_footer
             self._wrapped_handlers.append((handler, original))
         self._stop.clear()
-        self._configure_scroll_region()
         self._thread = threading.Thread(
             target=self._read_keys,
             name="telclone-terminal-controls",
@@ -258,46 +257,11 @@ class TerminalControls:
         self._draw()
 
     def _draw_locked(self):
-        if not sys.stdout.isatty():
+        if not sys.stdout.isatty() or not self._prompt_active:
             return
-        columns, rows = shutil.get_terminal_size(fallback=(80, 24))
-        width = max(4, columns)
-        scroll_bottom = max(1, rows - 5)
-        if self._scroll_bottom != scroll_bottom:
-            self._scroll_bottom = scroll_bottom
-            sys.stdout.write(
-                f"\033[1;{scroll_bottom}r\033[{scroll_bottom};1H"
-            )
-        gray = "\033[48;5;236m\033[38;5;255m"
-        reset = "\033[0m"
-        if self._prompt_active:
-            text = self._prompt_title
-            value = "*" * len(self._prompt_value) if self._prompt_secret else self._prompt_value
-            hint = "Ctrl+Alt+C = cancel"
-            rows_to_draw = [
-                "┌" + "─" * (width - 2) + "┐",
-                "│ " + text[:width - 4].ljust(width - 4) + " │",
-                "│ " + value[-(width - 4):].ljust(width - 4) + " │",
-                "│ " + hint.ljust(width - 4) + " │",
-            ]
-        else:
-            left = "Ctrl+Alt+I = change main userid"
-            right = "Ctrl+Alt+B = change bot token"
-            gap = max(1, width - len(left) - len(right) - 4)
-            middle = "│ " + left + " " * gap + right + " │"
-            rows_to_draw = [
-                "┌" + "─" * (width - 2) + "┐",
-                middle[:width].ljust(width),
-                ("│ " + self._network_status[:width - 4].ljust(width - 4) + " │")
-                if self._network_status
-                else "│" + " " * (width - 2) + "│",
-                "└" + "─" * (width - 2) + "┘",
-            ]
-        top = max(1, rows - len(rows_to_draw) + 1)
-        for index, line in enumerate(rows_to_draw):
-            row = min(rows, top + index)
-            sys.stdout.write(
-                f"\033[{row};1H\033[2K{gray}{line[:width].ljust(width)}{reset}"
-            )
-        sys.stdout.write(f"\033[{scroll_bottom};1H\033[?25h")
+        _, rows = shutil.get_terminal_size(fallback=(80, 24))
+        text = self._prompt_title
+        value = "*" * len(self._prompt_value) if self._prompt_secret else self._prompt_value
+        prompt = f"{text}: {value}"
+        sys.stdout.write(f"\033[{rows};1H\033[2K{prompt}\033[?25h")
         sys.stdout.flush()

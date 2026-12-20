@@ -69,6 +69,8 @@ archive_key() {
     local relative="$1"
     if [[ "${relative}" == "requirements.txt" ]]; then
         printf 'requirements'
+    elif [[ "${relative}" == "launch.sh" ]]; then
+        printf 'launch'
     else
         printf '%s' "${relative%.py}" | sed 's#/#__#g'
     fi
@@ -83,8 +85,10 @@ local_hash() {
     local file="$1"
     if [[ "${file}" == "requirements.txt" ]]; then
         sed -n 's/^# TCM_REQUIREMENTS_HASH=\([0-9]\{10\}\)$/\1/p' "${ROOT_DIR}/${file}" | head -n 1
+    elif [[ "${file}" == "launch.sh" ]]; then
+        sed -n 's/^# __TCM_FILE_HASH__ = "\([[:alnum:]_]*\)"$/\1/p' "${ROOT_DIR}/${file}" | head -n 1
     else
-        sed -n 's/^__TCM_FILE_HASH__ = "\([0-9]\{10\}\)"$/\1/p' "${ROOT_DIR}/${file}" | head -n 1
+        sed -n 's/^__TCM_FILE_HASH__ = "\([[:alnum:]_]*\)"$/\1/p' "${ROOT_DIR}/${file}" | head -n 1
     fi
 }
 
@@ -220,7 +224,7 @@ while IFS= read -r -d '' source_file; do
     if [[ ! -f "${ROOT_DIR}/${relative}" ]] || [[ "$(local_hash "${relative}")" != "${expected}" ]]; then
         CHANGED_FILES+=("${relative}")
     fi
-done < <(find "${SOURCE_ROOT}" -type f \( -name '*.py' -o -name 'requirements.txt' \) -not -path '*/.*' -print0)
+done < <(find "${SOURCE_ROOT}" -type f \( -name '*.py' -o -name 'requirements.txt' -o -name 'launch.sh' \) -not -path '*/.*' -print0)
 
 if [[ -f "${SOURCE_ROOT}/update.sh" ]] \
     && ! cmp -s -- "${SOURCE_ROOT}/update.sh" "${ROOT_DIR}/update.sh" 2>/dev/null; then
@@ -292,6 +296,7 @@ for relative in "${CHANGED_FILES[@]}"; do
         mv -f -- "${temporary_destination}" "${destination}"
     else
         cp -p -- "${source_file}" "${destination}"
+        [[ "${relative}" != "launch.sh" ]] || chmod +x "${destination}"
     fi
 done
 
