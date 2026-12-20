@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# __TCM_FILE_HASH__ = "launch00002"
+# __TCM_FILE_HASH__ = "launch00003"
 set -Eeuo pipefail
 
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -138,6 +138,13 @@ restart_bot() {
     start_screen telegram bot.py telegram.log
 }
 
+shutdown_bot() {
+    screen -S updater -X quit >/dev/null 2>&1 || true
+    screen -S telegram -X quit >/dev/null 2>&1 || true
+    stop_script_processes updater.py
+    stop_script_processes bot.py
+}
+
 if start_screen updater updater.py updater.log; then
     updater_result=0
 else
@@ -164,8 +171,8 @@ fi
 show_loading="yes"
 from_start="yes"
 if ((bot_was_running)); then
-    printf 'Bot is already running. Would you like to restart it or view live logs?\n'
-    printf '[R]estart  [L]ive logs  [Q]uit: '
+    printf 'Bot is already running. Would you like to restart it, view live logs, or shut it down?\n'
+    printf '[R]estart  [L]ive logs  [S]hut down  [Q]uit: '
     IFS= read -r choice || choice="q"
     case "${choice,,}" in
         r|restart)
@@ -179,6 +186,11 @@ if ((bot_was_running)); then
         l|live|logs)
             show_loading="no"
             from_start="no"
+            ;;
+        s|stop|shutdown)
+            shutdown_bot
+            printf 'Bot and updater stopped.\n'
+            exit 0
             ;;
         *)
             exit 0
