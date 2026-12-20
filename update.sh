@@ -26,6 +26,9 @@ require_command() { command -v "$1" >/dev/null 2>&1 || die "Required command not
 
 detect_python() {
     local candidate version pid exe base
+    if [[ -z "${PYTHON_BIN}" && -n "${TCM_PYTHON_EXECUTABLE:-}" ]]; then
+        PYTHON_BIN="${TCM_PYTHON_EXECUTABLE}"
+    fi
     if [[ -n "${PYTHON_BIN}" ]]; then
         if [[ -x "${PYTHON_BIN}" ]]; then
             version="$(${PYTHON_BIN} --version 2>&1 || true)"
@@ -49,7 +52,7 @@ detect_python() {
             PYTHON_BIN="${exe}"
             return
         fi
-    done < <(pgrep -f '[p]ython.*main\.py' || true)
+    done < <(pgrep -f '[p]ython.*(main|bot|updater)\.py' || true)
 
     for candidate in /opt/python3.14/bin/python3.14 /usr/local/bin/python3 /usr/bin/python3 /usr/bin/python; do
         [[ -x "${candidate}" ]] || continue
@@ -107,41 +110,20 @@ main_pids() {
         process_cwd="$(readlink -f "${proc_dir}/cwd" 2>/dev/null || true)"
         [[ "${process_cwd}" == "${ROOT_DIR}" ]] || continue
         command_line="$(tr '\0' ' ' < "${proc_dir}/cmdline" 2>/dev/null || true)"
-        [[ "${command_line}" =~ (^|[[:space:]])([^[:space:]]*/)?main\.py([[:space:]]|$) ]] || continue
+        [[ "${command_line}" =~ (^|[[:space:]])([^[:space:]]*/)?(main|bot)\.py([[:space:]]|$) ]] || continue
         printf '%s\n' "${pid}"
     done
 }
 
-screen_for_pid() {
-    local pid="$1" parent session session_pid
-    while [[ -r "/proc/${pid}/status" ]]; do
-        parent="$(awk '$1 == "PPid:" {print $2}' "/proc/${pid}/status")"
-        [[ -n "${parent}" && "${parent}" != 1 ]] || return 1
-        while IFS= read -r session; do
-            session_pid="${session%%.*}"
-            if [[ "${session_pid}" == "${parent}" ]]; then
-                printf '%s\n' "${session#*.}"
-                return 0
-            fi
-        done < <(screen -ls 2>/dev/null | awk '$1 ~ /^[0-9]+\./ {print $1}')
-        pid="${parent}"
-    done
-    return 1
-}
-
 restart_main() {
     local python_for_main="${PYTHON_BIN}"
-    local command="${START_COMMAND:-${python_for_main} -u main.py >> runtime.stdout.log 2>> runtime.stderr.log}"
-    local screen_name=""
-    local pid found
+    local command="${START_COMMAND:-${python_for_main} -u bot.py >> runtime.stdout.log 2>> runtime.stderr.log}"
+    local pid found screen_ready
     local -a old_pids=()
     mapfile -t old_pids < <(main_pids)
 
     if command -v screen >/dev/null 2>&1; then
-        for pid in "${old_pids[@]}"; do
-            screen_name="$(screen_for_pid "${pid}" || true)"
-            [[ -n "${screen_name}" ]] && break
-        done
+        screen -S "${MAIN_SCREEN}" -X quit >/dev/null 2>&1 || true
     fi
 
     for pid in "${old_pids[@]}"; do
@@ -167,11 +149,11 @@ restart_main() {
         return 1
     fi
 
-    if [[ -n "${screen_name}" ]]; then
-        screen -S "${screen_name}" -X quit >/dev/null 2>&1 || true
-        sleep 1
-        screen -dmS "${screen_name}" bash -lc "cd $(printf '%q' "${ROOT_DIR}") && exec ${command}" || return 1
-        progress "Restart mode: GNU screen (${screen_name})"
+    if command -v screen >/dev/null 2>&1; then
+        mkdir -p -- "${ROOT_DIR}/logs"
+        screen -dmS "${MAIN_SCREEN}" -L -Logfile "${ROOT_DIR}/logs/telegram.log" \
+            bash -c "cd $(printf '%q' "${ROOT_DIR}") && exec ${command}" || return 1
+        progress "Restart mode: GNU screen (${MAIN_SCREEN}) via update.sh"
     else
         nohup bash -lc "cd $(printf '%q' "${ROOT_DIR}") && exec ${command}" \
             </dev/null >/dev/null 2>&1 &
@@ -179,9 +161,17 @@ restart_main() {
     fi
 
     for _ in $(seq 1 30); do
-        if [[ -n "$(main_pids)" ]]; then
-            sleep 8
-            [[ -n "$(main_pids)" ]] && return 0
+        screen_ready=1
+        if command -v screen >/dev/null 2>&1; then
+            screen -ls 2>/dev/null | awk -v name="${MAIN_SCREEN}" \
+                '$1 ~ /^[0-9]+\./ {sub(/^[0-9]+\./, "", $1); if ($1 == name) found=1} END {exit !found}' \
+                || screen_ready=0
+        fi
+        if [[ "${screen_ready}" -eq 1 ]] && [[ -n "$(main_pids)" ]]; then
+            sleep 3
+            if [[ "${screen_ready}" -eq 1 ]] && [[ -n "$(main_pids)" ]]; then
+                return 0
+            fi
         fi
         sleep 1
     done

@@ -14,10 +14,23 @@ Features:
   - Graceful shutdown
 """
 
-__TCM_FILE_HASH__ = "main00022"
+__TCM_FILE_HASH__ = "main00023"
 
 import os
 import sys
+import subprocess
+
+if __name__ == "__main__":
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    launcher = os.path.join(base_dir, "launch.sh")
+    if not os.path.isfile(launcher):
+        print(f"Launcher script not found: {launcher}", file=sys.stderr)
+        raise SystemExit(1)
+    launch_env = os.environ.copy()
+    launch_env["TCM_PYTHON_EXECUTABLE"] = sys.executable
+    raise SystemExit(
+        subprocess.call(["bash", launcher], cwd=base_dir, env=launch_env)
+    )
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BASE_DIR)
