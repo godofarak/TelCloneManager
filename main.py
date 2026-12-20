@@ -14,7 +14,7 @@ Features:
   - Graceful shutdown
 """
 
-__TCM_FILE_HASH__ = "main00023"
+__TCM_FILE_HASH__ = "main00024"
 
 import os
 import sys
@@ -28,9 +28,13 @@ if __name__ == "__main__":
         raise SystemExit(1)
     launch_env = os.environ.copy()
     launch_env["TCM_PYTHON_EXECUTABLE"] = sys.executable
-    raise SystemExit(
-        subprocess.call(["bash", launcher], cwd=base_dir, env=launch_env)
-    )
+    try:
+        exit_code = subprocess.call(
+            ["bash", launcher], cwd=base_dir, env=launch_env
+        )
+    except KeyboardInterrupt:
+        exit_code = 130
+    raise SystemExit(exit_code)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BASE_DIR)
