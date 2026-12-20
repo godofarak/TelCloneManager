@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-__TCM_FILE_HASH__="shell00002"
+# __TCM_FILE_HASH__ = "shell00003"
 set -Eeuo pipefail
 
 launch_mode() {
@@ -410,7 +410,7 @@ local_hash() {
     if [[ "${file}" == "requirements.txt" ]]; then
         sed -n 's/^# TCM_REQUIREMENTS_HASH=\([0-9]\{10\}\)$/\1/p' "${root}/${file}" | head -n 1
     elif [[ "${file}" == "shell.sh" ]]; then
-        sed -n 's/^__TCM_FILE_HASH__[[:space:]]*=[[:space:]]*"\([[:alnum:]_]*\)"$/\1/p' "${root}/${file}" | head -n 1
+        sed -n 's/^# __TCM_FILE_HASH__ = "\([[:alnum:]_]*\)"$/\1/p' "${root}/${file}" | head -n 1
     else
         sed -n 's/^__TCM_FILE_HASH__[[:space:]]*=[[:space:]]*"\([[:alnum:]_]*\)"$/\1/p' "${root}/${file}" | head -n 1
     fi
