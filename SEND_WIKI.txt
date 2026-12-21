@@ -1,0 +1,303 @@
+TELCLONEMANAGER — SEND COMMAND WIKI
+===================================
+
+This guide describes the current send command parser and handler. Send the
+command as the configured admin in the conversation where you want the
+message to be sent. Put the message text inside single or double quotes.
+
+
+1. Basic syntax
+---------------
+
+send "message text"
+
+Example:
+send "Hello, how are you?"
+
+By default, the command selects all currently connected Clone accounts and
+does not include Main. Add +me to include Main:
+
+send "Hello" +me
+
+When +me is present, Main is first in the sender list, followed by the
+selected Clones. A normal one-shot send with no /delay runs the selected
+senders concurrently.
+
+
+2. Selecting Clone accounts
+---------------------------
+
+Put Clone numbers in parentheses to select specific Clones:
+
+send(7) "Only Clone 7"
+send(1 4 6 8) "These four Clones"
+send(1,4,6,8) "Comma separators also work"
+send(2-5) "Clones 2 through 5"
+send(5-2) "Clones 5, 4, 3, and 2"
+send(1 3-5 8) "Combine numbers and ranges"
+
+Numbers refer to Clone numbers; Main is not Clone 0. A selected Clone that is
+not currently present is skipped for a one-shot send. An indefinite loop
+rechecks the selected Clone list each cycle, so a selected Clone can join a
+later cycle after it becomes available.
+
+Add Main explicitly when selecting Clones:
+
+send(2 5) "Main and Clones 2 and 5" +me
+
+
+3. Spacing sends with /N
+------------------------
+
+/N is a delay in seconds. In a regular send, it runs the senders in sequence
+and waits this long between consecutive sends.
+
+send "Hello" /5
+send(1 2 3) "Five-second spacing" /5
+send "Hello" +me /2
+
+Without /N, a normal one-shot send runs the selected senders concurrently.
+With rep, the senders always run as a reply-driven chain; /N is applied after
+the expected reply and before the next sender starts.
+
+
+4. Indefinite loops with loopN
+------------------------------
+
+loopN repeats the command every N seconds until it is stopped:
+
+send "meow" loop260
+send "meow" +me /10 loop260
+send(1 4 6 8) "meow" loop60
+
+For a regular loop, one cycle runs for the available senders and then waits
+loopN seconds before the next cycle. If the selected senders are not currently
+available, the loop stays active and checks for senders again.
+
+Stop a loop with the same message text:
+
+stop "meow"
+
+Stop all loops and saved send jobs:
+
+stopall
+
+The text in stop must match the original send text. stop cancels the matching
+loop in the current conversation. stopall cancels all loops globally.
+
+
+5. Limited repetitions with sendN
+---------------------------------
+
+The number after send is the number of sends per selected sender:
+
+send3 "Hello"
+send5(2 4) "Five sends from each of Clones 2 and 4"
+send3 "Hello" +me /10
+
+Without loopN, the job finishes after the requested number of sends. /N sets
+the spacing between consecutive sends in this job.
+
+A finite send count can also be combined with loopN:
+
+send3(1 2) "Three rounds" loop60
+
+In this form, each selected sender sends up to three times, with loopN seconds
+between repetitions by that sender. The finite job then ends. This differs
+from loopN by itself, which repeats indefinitely.
+
+
+6. Reply-driven sender chains: rep= and or=
+------------------------------------------
+
+rep=ID tells the command to wait after each sender's message for a reply to
+that exact message from the specified Telegram user ID. After an accepted
+reply, the next sender starts. Add more acceptable reply senders with or=:
+
+send "meow" +me /10 loop260 rep=8839105739
+send "Hello" rep=111111111 or=222222222 or=333333333
+send(1-8) "Request" +me /3 loop120 rep=111111111 or=222222222
+
+rep and or values are Telegram user IDs, not Clone numbers or group IDs. The
+reply must be in the same conversation and must reply to the message sent by
+the current sender. A reply from any listed ID is accepted.
+
+After an account sends, the chain proceeds when an accepted reply arrives. If
+an account cannot send its message or the reply wait times out, that account
+is skipped and the chain continues with the next sender. One Clone's failure
+should not by itself prevent later Clones from being tried.
+
+The default reply timeout is 10 seconds. Change it with tN:
+
+send "Hello" rep=111111111 t30
+send "Hello" rep=111111111 or=222222222 t5
+
+The first example waits up to 30 seconds for a reply. After a timeout, the
+chain moves to the next sender. With loopN and rep, the next cycle is
+scheduled after the reply-driven chain completes.
+
+
+7. Replacing ID in the message text
+-----------------------------------
+
+Every uppercase literal ID sequence in the message text is replaced with the
+Telegram user ID of the account sending that message:
+
+send "My account ID is ID"
+
+Main and each Clone get their own ID value. Because the current implementation
+replaces the literal substring, avoid using ID as part of an unrelated word.
+
+
+8. Clicking a button in a response
+----------------------------------
+
+After sending the text, ask the sender to find and click a button in the
+following response:
+
+send "Start" click "Continue"
+send(1 2) "Next step" click "Next"
+
+Add a delay between clicks in a click chain like this:
+
+send "Start" click() /2 "Next"
+
+Here /2 is the spacing between clicks in the chain, not the spacing between
+account sends. The button text must match the button in the Telegram message.
+
+
+9. Repeated button clicking until it disappears
+------------------------------------------------
+
+D<N>click clicks a button repeatedly until it disappears from the message:
+
+send "Start" D2click "Claim"
+
+This example waits two seconds between click checks. Use it for responses
+whose button changes or disappears after it is clicked.
+
+
+10. Replying to the next response
+---------------------------------
+
+reply "text" makes the sender wait for the next response and reply to that
+message with the supplied text:
+
+send "Hello" reply "Thanks"
+
+This differs from rep=ID: reply supplies the reply text, while rep=ID chooses
+which Telegram user IDs can trigger the next sender in a reply-driven chain.
+
+
+11. Conditional actions with if
+-------------------------------
+
+if checks the next response after the send. Supported condition forms include:
+
+if line1 "word"          Search for text in line 1
+if line3 "word"          Search for text in line 3
+if any "word"            Search all lines
+if line~"key" "yes"     Find a line containing "key", then search it for text
+if any A=B               Compare the first two numbers in any line
+if line2 A>=B            Compare the first two numbers in line 2
+if line~"price" A<B     Compare the first two numbers in a line containing "price"
+
+The then/else actions can be click or reply:
+
+send "Start" if any "success" click "Continue" else reply "Try again"
+
+Supported numeric operators are =, ==, !=, >, <, >=, and <=. Numeric
+comparisons compare the first two numbers in the selected line. A and B are
+placeholders for the comparison operator's two numeric values.
+
+A second-stage check can use a nested send command:
+
+send "Start" if (send "Second step" any "ready") click "Confirm" else reply "Cancel"
+
+The command first sends the text inside the parentheses, checks the next
+response, and then runs the selected then or else action. if waits for a
+response; avoid combining it with a loop in a conversation that will not
+reply unless a long wait is intended.
+
+
+12. Automatically deleting the command/status with -n
+-----------------------------------------------------
+
+-n schedules the command/status message for automatic deletion:
+
+send "Hello" -n
+
+This does not cancel the outgoing send; it only cleans up the command/status
+trace.
+
+
+13. Ready-to-use examples
+-------------------------
+
+All connected Clones, one time, concurrently:
+send "Hello"
+
+Main and Clones, with two seconds between sends:
+send "Hello" +me /2
+
+Only Clones 1, 4, and 6, every 90 seconds:
+send(1 4 6) "meow" loop90
+
+Main and Clones 1 through 8; move to the next account after a reply from this ID:
+send(1-8) "Request" +me /5 loop180 rep=8839105739
+
+Accept a reply from either ID and move on after at most 20 seconds:
+send "Hello" rep=111111111 or=222222222 t20
+
+Send three times from each selected Clone, with 15 seconds between sends:
+send3(2 5) "Limited repeat" /15
+
+Repeat indefinitely until stopped:
+send "Message" loop300
+stop "Message"
+
+
+14. Troubleshooting
+-------------------
+
+- If the log says "No senders available", check that the selected Clone is
+  online. Add +me if Main should also send.
+- send(7) selects only Clone 7; it does not include Main by itself.
+- rep=ID must be the Telegram user ID of someone who replies to the sent
+  message. A group ID or Clone number will not match the reply sender.
+- If a reply does not arrive in time, change the wait with tN. The default
+  timeout for rep is 10 seconds.
+- In a rep chain, a sender failure is skipped and the next sender is tried.
+- Avoid running two loops with identical message text in the same conversation;
+  stop identifies a loop by conversation and message text.
+
+
+15. Sending saved media
+-----------------------
+
+Saved media uses a separate handler from text sends. First reply to a media
+message and save it with a name:
+
+save as vim "name"    Video Message
+save as vom "name"    Voice Message
+save as mus "name"    Music
+save as vid "name"    Video
+
+Then send the saved item in the current conversation:
+
+send vim "name"
+send vom "name"
+send mus "name"
+send vid "name"
+
+For media, Main is the default sender when no selector is given. Use all or
+Clone numbers to include Clones:
+
+send(all) vid "name"       Main and all Clones
+send(1 3) vid "name"       Main and Clones 1 and 3
+send(1 3) vid "name" -m    Clones 1 and 3 only; exclude Main
+send(all) vid "name" -n    Auto-delete the command/status message
+
+In media commands, -m excludes Main; its behavior is not the same as +me in a
+text send. List saved media with list vim, list vom, list mus, list vid, or
+list all.

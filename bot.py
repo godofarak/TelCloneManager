@@ -14,7 +14,7 @@ Features:
   - Graceful shutdown
 """
 
-__TCM_FILE_HASH__ = "bot00001"
+__TCM_FILE_HASH__ = "bot00002"
 
 import os
 import sys
@@ -1478,6 +1478,26 @@ class TelegramAutomation:
 
     async def _resume_after_startup(self):
         await asyncio.sleep(3)
+        pending_path = os.path.join(BASE_DIR, "sessions", "_pending_main_user_id")
+        if os.path.isfile(pending_path):
+            try:
+                with open(pending_path, "r", encoding="utf-8") as pending_file:
+                    expected_user_id = int(pending_file.read().strip())
+                main_client = getattr(self, "main_client", None)
+                account = await main_client.get_me() if main_client else None
+                if account is None or account.id != expected_user_id:
+                    actual_id = getattr(account, "id", None)
+                    logger.warning(
+                        "[RESUME] Loops remain paused until Main account %s is connected (current: %s)",
+                        expected_user_id,
+                        actual_id if actual_id is not None else "not connected",
+                    )
+                    return
+                os.unlink(pending_path)
+                logger.info("[RESUME] Main account verified; resuming saved tasks")
+            except Exception as exc:
+                logger.error("[RESUME] Could not verify pending Main account: %s", exc)
+                return
         try:
             from handlers.go_handler import resume_join_job
 
@@ -1539,13 +1559,6 @@ class TelegramAutomation:
 
     async def run(self):
         self._event_loop = asyncio.get_running_loop()
-        try:
-            from terminal_controls import TerminalControls
-            self._terminal_controls = TerminalControls(self)
-            self._terminal_controls.start()
-        except Exception as exc:
-            logger.warning("[TERMINAL] Hotkeys unavailable: %s", exc)
-
         set_api_automation(self)
         run_admin_api()
 
@@ -1694,10 +1707,6 @@ class TelegramAutomation:
                 await self._main_recovery_task
             except asyncio.CancelledError:
                 pass
-
-        if self._terminal_controls is not None:
-            self._terminal_controls.stop()
-            self._terminal_controls = None
 
         if temp_main.active:
             temp_main.deactivate()

@@ -14,10 +14,11 @@ Access is protected by:
   2. Bearer token in Authorization header
 """
 
-__TCM_FILE_HASH__ = "admin_api00004"
+__TCM_FILE_HASH__ = "admin_api00005"
 
 
 import time
+import os
 import logging
 import threading
 import asyncio
@@ -95,9 +96,20 @@ def require_token(f):
             return jsonify({"error": "Forbidden"}), 403
 
         auth = request.headers.get("Authorization", "")
-        expected = f"Bearer {ADMIN_API_TOKEN}"
+        expected_tokens = {ADMIN_API_TOKEN}
+        try:
+            env_path = os.path.join(os.path.dirname(__file__), ".env")
+            with open(env_path, "r", encoding="utf-8") as handle:
+                for line in handle:
+                    if line.startswith("ADMIN_API_TOKEN="):
+                        token = line.split("=", 1)[1].strip().strip("\"'")
+                        if token:
+                            expected_tokens.add(token)
+                        break
+        except OSError:
+            pass
 
-        if auth != expected:
+        if not any(auth == f"Bearer {token}" for token in expected_tokens):
             logger.warning(f"[ADMIN-API] Unauthorized access from {remote}")
             return jsonify({"error": "Unauthorized"}), 401
 

@@ -2,7 +2,7 @@
 
 """Safe GitHub updater and Telegram update notifier for TelCloneManager."""
 
-__TCM_FILE_HASH__ = "updater_clean00006"
+__TCM_FILE_HASH__ = "updater_clean00008"
 
 import asyncio
 import base64
@@ -154,20 +154,32 @@ def _api_call(path, method="GET", payload=None, timeout=20):
     body = None
     if payload is not None:
         body = json.dumps(payload).encode("utf-8")
-    request = Request(
-        ADMIN_API_URL + path,
-        data=body,
-        method=method,
-        headers={
-            "Authorization": f"Bearer {ADMIN_API_TOKEN}",
-            "Content-Type": "application/json",
-        },
-    )
-    try:
-        with urlopen(request, timeout=timeout) as response:
-            return json.loads(response.read().decode("utf-8", "replace"))
-    except Exception as exc:
-        return {"error": str(exc)}
+    global ADMIN_API_TOKEN
+    for attempt in range(2):
+        request = Request(
+            ADMIN_API_URL + path,
+            data=body,
+            method=method,
+            headers={
+                "Authorization": f"Bearer {ADMIN_API_TOKEN}",
+                "Content-Type": "application/json",
+            },
+        )
+        try:
+            with urlopen(request, timeout=timeout) as response:
+                return json.loads(response.read().decode("utf-8", "replace"))
+        except Exception as exc:
+            error_text = str(exc)
+            if attempt == 0 and "401" in error_text:
+                try:
+                    for line in (ROOT / ".env").read_text(encoding="utf-8").splitlines():
+                        if line.startswith("ADMIN_API_TOKEN="):
+                            ADMIN_API_TOKEN = line.split("=", 1)[1].strip().strip("\"'")
+                            break
+                    continue
+                except OSError:
+                    pass
+            return {"error": error_text}
 
 
 def _github_request(path):
@@ -288,7 +300,7 @@ def _source_files(directory):
         relative = path.relative_to(directory)
         if any(part.startswith(".") for part in relative.parts):
             continue
-        if path.suffix == ".py" or path.name in {"requirements.txt", "shell.sh", "hashforupdate"}:
+        if path.suffix == ".py" or path.name == "requirements.txt":
             result.append(relative)
     return result
 
@@ -563,12 +575,6 @@ async def check_for_update(bot, request=None):
         remote = latest_commit()
         state = _load_json(STATE_FILE, {})
         current = state.get("current_commit")
-        if not current:
-            state["current_commit"] = remote
-            _save_json(STATE_FILE, state)
-            if request.get("chat_id"):
-                await _edit_or_send(bot, request["chat_id"], request.get("message_id"), "Already up to date.", None)
-            return False
         if remote == current:
             if request.get("chat_id"):
                 await _edit_or_send(bot, request["chat_id"], request.get("message_id"), "Already up to date.", None)

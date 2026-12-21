@@ -2,7 +2,7 @@
 
 """Safe GitHub updater and Telegram update notifier for TelCloneManager."""
 
-__TCM_FILE_HASH__ = "updater00009"
+__TCM_FILE_HASH__ = "updater00011"
 
 import asyncio
 import base64
@@ -159,25 +159,11 @@ def _save_json(path, value):
     os.replace(temporary, path)
 
 
-def _dotenv_admin_api_token():
-    try:
-        lines = (ROOT / ".env").read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return ""
-    for line in lines:
-        if line.lstrip().startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        if key.strip() == "ADMIN_API_TOKEN":
-            return value.strip().strip("\"'")
-    return ""
-
-
 def _api_call(path, method="GET", payload=None, timeout=20):
-    global ADMIN_API_TOKEN
     body = None
     if payload is not None:
         body = json.dumps(payload).encode("utf-8")
+    global ADMIN_API_TOKEN
     for attempt in range(2):
         request = Request(
             ADMIN_API_URL + path,
@@ -191,16 +177,18 @@ def _api_call(path, method="GET", payload=None, timeout=20):
         try:
             with urlopen(request, timeout=timeout) as response:
                 return json.loads(response.read().decode("utf-8", "replace"))
-        except HTTPError as exc:
-            if exc.code == 401 and attempt == 0:
-                refreshed_token = _dotenv_admin_api_token()
-                if refreshed_token and refreshed_token != ADMIN_API_TOKEN:
-                    ADMIN_API_TOKEN = refreshed_token
-                    continue
-            return {"error": str(exc)}
         except Exception as exc:
-            return {"error": str(exc)}
-    return {"error": "HTTP Error 401: UNAUTHORIZED"}
+            error_text = str(exc)
+            if attempt == 0 and "401" in error_text:
+                try:
+                    for line in (ROOT / ".env").read_text(encoding="utf-8").splitlines():
+                        if line.startswith("ADMIN_API_TOKEN="):
+                            ADMIN_API_TOKEN = line.split("=", 1)[1].strip().strip("\"'")
+                            break
+                    continue
+                except OSError:
+                    pass
+            return {"error": error_text}
 
 
 def _github_request(path):
@@ -273,8 +261,6 @@ def _remote_manifest():
 
 
 def _marker_path(key):
-    if key == "shell":
-        return ROOT / "shell.sh"
     if key == "requirements":
         return ROOT / "requirements.txt"
     if key.endswith("____init__"):
@@ -522,6 +508,31 @@ async def _edit_or_send(bot, chat_id, message_id, text, keyboard=None):
     return await bot.send_message(chat_id, text, reply_markup=keyboard)
 
 
+async def _safe_update_status(bot, chat_id, message_id, text, keyboard=None):
+    if not chat_id:
+        return message_id
+    try:
+        result = await _edit_or_send(
+            bot, chat_id, message_id, text, keyboard
+        )
+        return _message_id(result, message_id)
+    except Exception as exc:
+        logger.warning("Could not update Telegram update status: %s", exc)
+        return message_id
+
+
+async def _latest_commit_when_online():
+    while True:
+        try:
+            return await asyncio.to_thread(latest_commit)
+        except Exception as exc:
+            logger.warning(
+                "GitHub is unavailable during update; retrying in 60 seconds: %s",
+                exc,
+            )
+            await asyncio.sleep(60)
+
+
 async def _show_already_up_to_date(bot, request):
     chat_id = request.get("chat_id")
     if not chat_id:
@@ -578,7 +589,7 @@ def _source_files(directory):
         relative = path.relative_to(directory)
         if any(part.startswith(".") for part in relative.parts):
             continue
-        if path.suffix == ".py" or path.name in {"requirements.txt", "shell.sh", "hashforupdate"}:
+        if path.suffix == ".py" or path.name == "requirements.txt":
             result.append(relative)
     return result
 
@@ -713,22 +724,19 @@ def _dependency_keyboard():
 async def _run_update_script(bot, request):
     chat_id = request.get("chat_id") or _status_admin_id()
     status_message_id = request.get("message_id")
-    target_commit = latest_commit()
-    if chat_id:
-        result = await _edit_or_send(
+    progress_file = ROOT / ".update_progress.log"
+    dependency_log = ROOT / "dependency_update_error.txt"
+    try:
+        status_message_id = await _safe_update_status(
             bot,
             chat_id,
             status_message_id,
             "Updating TelCloneManager...",
-            None,
         )
-        status_message_id = _message_id(result, status_message_id)
-    progress_file = ROOT / ".update_progress.log"
-    dependency_log = ROOT / "dependency_update_error.txt"
-    try:
         if chat_id:
             save_restart_notice(chat_id, status_message_id or 0)
             write_update_menu_flag()
+        target_commit = await _latest_commit_when_online()
         progress_file.write_text("", encoding="utf-8")
         update_env = os.environ.copy()
         update_env["TCM_TARGET_COMMIT"] = target_commit
@@ -750,14 +758,12 @@ async def _run_update_script(bot, request):
             last_line = raw.decode("utf-8", "replace").strip()
             now = time.monotonic()
             if chat_id and last_line and now >= next_edit:
-                result = await _edit_or_send(
+                status_message_id = await _safe_update_status(
                     bot,
                     chat_id,
                     status_message_id,
                     f"Updating TelCloneManager...\n{last_line}",
-                    None,
                 )
-                status_message_id = _message_id(result, status_message_id)
                 next_edit = now + 2.0
         return_code = await process.wait()
         if return_code == 0:
@@ -768,12 +774,11 @@ async def _run_update_script(bot, request):
             if "Update completed successfully. Backup:" not in progress_text:
                 clear_pending_update_menu()
             if chat_id:
-                await _edit_or_send(
+                await _safe_update_status(
                     bot,
                     chat_id,
                     status_message_id,
                     "Update completed successfully. The bot is restarting...",
-                    None,
                 )
             _save_installed_state(target_commit)
             _restart_if_source_changed()
@@ -790,7 +795,7 @@ async def _run_update_script(bot, request):
                     ),
                 )
             if chat_id:
-                result = await _edit_or_send(
+                status_message_id = await _safe_update_status(
                     bot,
                     chat_id,
                     status_message_id,
@@ -798,7 +803,6 @@ async def _run_update_script(bot, request):
                     "This may take 15-30 minutes depending on the system.",
                     _dependency_keyboard(),
                 )
-                status_message_id = _message_id(result, status_message_id)
             return
         clear_pending_update_menu()
         error_text = (
@@ -808,21 +812,28 @@ async def _run_update_script(bot, request):
         if progress_file.is_file():
             error_text += "\n" + progress_file.read_text(encoding="utf-8", errors="replace")
         if chat_id:
-            await _send_error(bot, chat_id, error_text)
-            result = await _edit_or_send(
-                bot,
-                chat_id,
-                status_message_id,
-                "⚠️ Update failed. See the log file.",
-                None,
-            )
-            status_message_id = _message_id(result, status_message_id)
-            _schedule_message_deletion(bot, chat_id, status_message_id, 60)
+            try:
+                await _send_error(bot, chat_id, error_text)
+                status_message_id = await _safe_update_status(
+                    bot,
+                    chat_id,
+                    status_message_id,
+                    "⚠️ Update failed. See the log file.",
+                )
+                _schedule_message_deletion(bot, chat_id, status_message_id, 60)
+            except Exception as notify_exc:
+                logger.warning("Could not report update failure: %s", notify_exc)
     except Exception as exc:
-        clear_pending_update_menu()
         logger.error("Update script execution failed: %s", exc, exc_info=True)
         if chat_id:
-            await _send_error(bot, chat_id, f"Update script execution failed: {type(exc).__name__}: {exc}")
+            try:
+                await _send_error(
+                    bot,
+                    chat_id,
+                    f"Update script execution failed: {type(exc).__name__}: {exc}",
+                )
+            except Exception as notify_exc:
+                logger.warning("Could not report update execution failure: %s", notify_exc)
 
 
 async def perform_update(bot, request):
@@ -878,17 +889,7 @@ async def check_for_update(bot, request=None):
         state = _load_json(STATE_FILE, {})
         current = state.get("current_commit")
         source_is_current = not marker_mismatches and manifest_matches
-        if source_is_current and (not current or current != remote):
-            _save_installed_state(remote)
-            current = remote
-        if source_is_current and remote == current:
-            await _show_already_up_to_date(bot, request)
-            return False
-        if source_is_current and not current:
-            _save_installed_state(remote)
-            await _show_already_up_to_date(bot, request)
-            return False
-        if remote == current and not marker_mismatches and manifest_matches:
+        if source_is_current and current == remote:
             await _show_already_up_to_date(bot, request)
             return False
         remind_until = float(state.get("remind_until", 0) or 0)
@@ -921,13 +922,21 @@ async def run():
         await check_for_update(bot)
         next_check = time.monotonic() + UPDATE_INTERVAL
         while True:
-            request = _read_request()
-            if request:
-                await _handle_request(bot, request)
-                next_check = time.monotonic() + UPDATE_INTERVAL
-            if time.monotonic() >= next_check:
-                await check_for_update(bot)
-                next_check = time.monotonic() + UPDATE_INTERVAL
+            try:
+                request = _read_request()
+                if request:
+                    await _handle_request(bot, request)
+                    next_check = time.monotonic() + UPDATE_INTERVAL
+                if time.monotonic() >= next_check:
+                    await check_for_update(bot)
+                    next_check = time.monotonic() + UPDATE_INTERVAL
+            except Exception as exc:
+                logger.error(
+                    "Updater loop recovered from an error: %s",
+                    exc,
+                    exc_info=True,
+                )
+                await asyncio.sleep(5)
             await asyncio.sleep(CHECK_INTERVAL)
     finally:
         await bot.close()

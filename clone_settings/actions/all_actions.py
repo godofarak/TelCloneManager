@@ -1,11 +1,12 @@
 """Clone membership listing and selective join/leave actions."""
 
-__TCM_FILE_HASH__ = "clone_settings__actions__all_actions00005"
+__TCM_FILE_HASH__ = "clone_settings__actions__all_actions00004"
 
 import asyncio
 import html
 import logging
 import re
+import socket
 
 from telethon.errors import (
     FloodWaitError,
@@ -35,6 +36,8 @@ _selected_actions = {}
 _selection_pages = {}
 _running_actions = set()
 logger = logging.getLogger("CloneManager")
+_NETWORK_RETRY_DELAY = 5
+_NETWORK_PROBE_TIMEOUT = 5
 _JOIN_LINK_RE = re.compile(
     r"https?://t\.me/(?:joinchat/|\+)[A-Za-z0-9_-]+|"
     r"https?://t\.me/[A-Za-z][A-Za-z0-9_]{3,}",
@@ -135,6 +138,57 @@ def _join_link_from_about(about):
         if _invite_hash(match):
             return match
     return None
+
+
+def _is_transient_network_error(exc):
+    if isinstance(exc, (OSError, ConnectionError, asyncio.TimeoutError, socket.timeout)):
+        return True
+    name = type(exc).__name__.lower()
+    return any(
+        marker in name
+        for marker in ("timeout", "connection", "network", "server", "rpc")
+    )
+
+
+async def _wait_for_telegram_connection():
+    while True:
+        writer = None
+        try:
+            _, writer = await asyncio.wait_for(
+                asyncio.open_connection("api.telegram.org", 443),
+                timeout=_NETWORK_PROBE_TIMEOUT,
+            )
+            return
+        except (OSError, asyncio.TimeoutError):
+            await asyncio.sleep(_NETWORK_RETRY_DELAY)
+        finally:
+            if writer is not None:
+                writer.close()
+                try:
+                    await writer.wait_closed()
+                except OSError:
+                    pass
+
+
+async def _run_membership_request(request, on_retry=None):
+    while True:
+        try:
+            return await asyncio.wait_for(request(), timeout=30)
+        except Exception as exc:
+            if not _is_transient_network_error(exc):
+                raise
+            logger.warning(
+                "[MEMBERSHIP] Telegram connection unavailable; retrying after reconnect"
+            )
+            if on_retry is not None:
+                try:
+                    await on_retry()
+                except Exception:
+                    logger.debug(
+                        "[MEMBERSHIP] Could not update reconnect status",
+                        exc_info=True,
+                    )
+            await _wait_for_telegram_connection()
 
 
 async def _find_join_link(client, entity):
@@ -288,12 +342,12 @@ def _report_keyboard(items, page, total_clones, user_id=None):
         row = [(str(number), "noop")]
         if item["clones"]:
             selected = selections.get(number - 1) == "left"
-            label = "🔻 Left"
+            label = "Left"
             row.append((label, f"all:left:{page}:{number - 1}", "primary")
                        if selected else (label, f"all:left:{page}:{number - 1}"))
         if item.get("join_link") and len(item["clones"]) < total_clones:
             selected = selections.get(number - 1) == "join"
-            label = "🔺 Join"
+            label = "Join"
             row.append((label, f"all:join:{page}:{number - 1}", "primary")
                        if selected else (label, f"all:join:{page}:{number - 1}"))
         rows.append(row)
@@ -308,7 +362,7 @@ def _report_keyboard(items, page, total_clones, user_id=None):
     rows.append(navigation)
     if selections:
         rows.append([("Action", "all:action:open", "primary")])
-    rows.append([("Main menu", "menu:main")])
+    rows.append([("Main Menu〽️", "menu:main")])
     return make_inline_keyboard(rows)
 
 
@@ -330,21 +384,10 @@ def render_report(items, page, total_clones, user_id=None):
         ]
         if selection_count:
             lines.insert(1, f"Selected actions: {selection_count}")
-        body_lines = []
-        selections = _selected_actions.get(user_id, {})
-        for index, item in enumerate(visible):
-            item_index = start + index
-            if index:
-                body_lines.append("----------------------")
-            body_lines.append(
-                _render_item(item, item_index + 1, total_clones)
-            )
-            action = selections.get(item_index)
-            if action == "left":
-                body_lines.append("Left🔻")
-            elif action == "join":
-                body_lines.append("Join🔺")
-        body = "\n".join(body_lines)
+        body = "\n----------------------\n".join(
+            _render_item(item, start + index + 1, total_clones)
+            for index, item in enumerate(visible)
+        )
         text = "\n".join(lines) + body
     return text, _report_keyboard(items, page, total_clones, user_id)
 
@@ -388,14 +431,13 @@ def _membership_scan_text(progress, frame):
         f"{build_progress_bar(percent, 100)}  {done}/{total} clones checked",
     ]
     current = progress.get("current")
+    if current:
+        dialogs = int(progress.get("dialogs", 0))
+        lines.extend(["", f"{current}: checking ({dialogs} dialogs scanned)"])
     completed = progress.get("completed", [])
-    visible_completed = completed[-9:] if current else completed[-10:]
-    if visible_completed or current:
+    if completed:
         lines.append("")
-        lines.extend(visible_completed)
-        if current:
-            dialogs = int(progress.get("dialogs", 0))
-            lines.append(f"{current}: checking ({dialogs} dialogs scanned)")
+        lines.extend(completed)
     return "\n".join(lines)
 
 
@@ -525,24 +567,31 @@ def _parse_selection(raw, available_numbers):
     return sorted(selected)
 
 
-async def _join_one(client, item, clone_index=None):
+async def _join_one(client, item, clone_index=None, retry_callback=None):
     link = item.get("join_link")
     if not link:
         return "skipped"
     invite_hash = _invite_hash(link)
     try:
         if invite_hash:
-            await client(ImportChatInviteRequest(invite_hash))
+            await _run_membership_request(
+                lambda: client(ImportChatInviteRequest(invite_hash)),
+                retry_callback,
+            )
         else:
             username = link.rstrip("/").rsplit("/", 1)[-1].split("?", 1)[0]
-            entity = await client.get_entity(username)
-            await client(JoinChannelRequest(entity))
+            entity = await _run_membership_request(
+                lambda: client.get_entity(username), retry_callback
+            )
+            await _run_membership_request(
+                lambda: client(JoinChannelRequest(entity)), retry_callback
+            )
         return "success"
     except UserAlreadyParticipantError:
         return "already"
     except FloodWaitError as exc:
         await asyncio.sleep(exc.seconds + 1)
-        return await _join_one(client, item, clone_index)
+        return await _join_one(client, item, clone_index, retry_callback)
     except Exception as exc:
         error_type = type(exc).__name__
         logger.warning(
@@ -555,17 +604,26 @@ async def _join_one(client, item, clone_index=None):
 
 async def _leave_one(
     client, item, entity=None, clone_index=None, floodwait_clones=None,
+    retry_callback=None,
 ):
     for attempt in range(2):
         try:
             if entity is None:
-                entity = await client.get_entity(_chat_id(item["entity"]))
+                entity = await _run_membership_request(
+                    lambda: client.get_entity(_chat_id(item["entity"])),
+                    retry_callback,
+                )
             if isinstance(entity, Channel):
-                await client(LeaveChannelRequest(entity))
+                await _run_membership_request(
+                    lambda: client(LeaveChannelRequest(entity)), retry_callback
+                )
                 return "success"
             if isinstance(entity, Chat):
-                me = await client.get_me()
-                await client(DeleteChatUserRequest(chat_id=entity.id, user_id=me.id))
+                me = await _run_membership_request(client.get_me, retry_callback)
+                await _run_membership_request(
+                    lambda: client(DeleteChatUserRequest(chat_id=entity.id, user_id=me.id)),
+                    retry_callback,
+                )
                 return "success"
             return "failed"
         except UserNotParticipantError:
@@ -753,15 +811,28 @@ async def _run_selected_actions(event, automation, user_id, page):
                 f"{build_progress_bar(percent, 100)}  {completed}/{total_work} clones",
                 None,
             )
+            async def _show_network_wait():
+                await _edit_callback(
+                    event,
+                    "Applying selected actions…\n"
+                    f"Action {operation_index}/{len(operations)}: "
+                    f"{action.title()} {html.escape(title)}\n"
+                    f"{status}: {html.escape(str(name))}\n"
+                    "Waiting for Telegram connection…",
+                    None,
+                )
             try:
                 if action == "join":
-                    result = await _join_one(client, item, clone_index)
+                    result = await _join_one(
+                        client, item, clone_index, _show_network_wait
+                    )
                 else:
                     result = await _leave_one(
                         client,
                         item,
                         item.get("clone_entities", {}).get(clone_index),
                         clone_index,
+                        retry_callback=_show_network_wait,
                     )
                 if result == "success":
                     summary["joined" if action == "join" else "left"] += 1
@@ -782,8 +853,6 @@ async def _run_selected_actions(event, automation, user_id, page):
                 )
             completed += 1
 
-    _selected_actions.pop(user_id, None)
-    _selection_pages.pop(user_id, None)
     summary_text = (
         "Selected actions completed.\n"
         f"Joined: {summary['joined']} | Left: {summary['left']} | "
@@ -810,6 +879,8 @@ async def _run_selected_actions(event, automation, user_id, page):
         len(automation.clone_clients),
         user_id,
     )
+    _selected_actions.pop(user_id, None)
+    _selection_pages.pop(user_id, None)
     await _edit_callback(event, summary_text + "\n\n" + report_text, keyboard)
 
 

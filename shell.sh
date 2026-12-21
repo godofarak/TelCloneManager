@@ -164,14 +164,6 @@ if ((bot_result == 1)); then
     exit 1
 fi
 
-if [[ "${1:-}" == "--restart" ]]; then
-    if ((bot_was_running)) && ! restart_bot; then
-        echo "Bot restart failed. Check $ROOT_DIR/logs/telegram.log" >&2
-        exit 1
-    fi
-    exit 0
-fi
-
 show_loading="yes"
 from_start="yes"
 if ((bot_was_running)); then
@@ -410,9 +402,9 @@ local_hash() {
     if [[ "${file}" == "requirements.txt" ]]; then
         sed -n 's/^# TCM_REQUIREMENTS_HASH=\([0-9]\{10\}\)$/\1/p' "${root}/${file}" | head -n 1
     elif [[ "${file}" == "shell.sh" ]]; then
-        sed -n -E 's/^#?[[:space:]]*__TCM_FILE_HASH__[[:space:]]*=[[:space:]]*"([[:alnum:]_]*)"$/\1/p' "${root}/${file}" | head -n 1
+        sed -n 's/^# __TCM_FILE_HASH__ = "\([[:alnum:]_]*\)"$/\1/p' "${root}/${file}" | head -n 1
     else
-        sed -n 's/^__TCM_FILE_HASH__[[:space:]]*=[[:space:]]*"\([[:alnum:]_]*\)"$/\1/p' "${root}/${file}" | head -n 1
+        sed -n 's/^__TCM_FILE_HASH__ = "\([[:alnum:]_]*\)"$/\1/p' "${root}/${file}" | head -n 1
     fi
 }
 
@@ -694,7 +686,6 @@ if (($#)); then
 fi
 case "$mode" in
     launch) launch_mode "$@" ;;
-    restart) launch_mode --restart ;;
     update) update_mode "$@" ;;
-    *) printf 'Usage: %s {launch|restart|update}\n' "$0" >&2; exit 2 ;;
+    *) printf 'Usage: %s {launch|update}\n' "$0" >&2; exit 2 ;;
 esac
