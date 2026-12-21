@@ -1,6 +1,6 @@
 """Handlers package."""
 
-__TCM_FILE_HASH__ = "handlers____init__00002"
+__TCM_FILE_HASH__ = "handlers____init__00003"
 
 
 from .go_handler import register_go_handler
@@ -27,6 +27,7 @@ from .mute_handler import register_mute_handler
 from .dclick_handler import register_dclick_handler
 from .forward_handler import register_forward_handler
 from .rep_handler import register_rep_handler
+from .shell_handler import register_shell_handler
 from command_footer import register_command_footer
 
 
@@ -58,3 +59,4 @@ def register_all_handlers(automation):
     register_dclick_handler(automation)
     register_forward_handler(automation)
     register_rep_handler(automation)
+    register_shell_handler(automation)

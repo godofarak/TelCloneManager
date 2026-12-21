@@ -6,12 +6,13 @@ The clone accounts continue to be controlled by the existing Telethon
 user clients on that same loop.
 """
 
-__TCM_FILE_HASH__ = "clone_settings__bot_core00011"
+__TCM_FILE_HASH__ = "clone_settings__bot_core00012"
 
 
 import asyncio
 import json
 import logging
+from pathlib import Path
 from urllib.request import urlopen
 from typing import Optional
 
@@ -144,6 +145,31 @@ async def _finish_update_restart(automation):
         logger.info("[CLONE-MGR] Sent the post-update main menu")
     except Exception:
         logger.error("[CLONE-MGR] Could not finish the post-update menu", exc_info=True)
+
+
+async def _finish_shell_restart(automation):
+    notice_path = Path(__file__).resolve().parents[1] / "shell_restart_notice.json"
+    try:
+        notice = json.loads(notice_path.read_text(encoding="utf-8"))
+        if _bot_client is None or not notice.get("chat_id"):
+            return
+        for attempt in range(5):
+            try:
+                await _bot_client.edit_message_text(
+                    chat_id=int(notice["chat_id"]),
+                    message_id=int(notice["message_id"]),
+                    text="Restart completed.",
+                )
+                notice_path.unlink(missing_ok=True)
+                return
+            except Exception:
+                if attempt == 4:
+                    raise
+                await asyncio.sleep(2 ** attempt)
+    except FileNotFoundError:
+        return
+    except Exception:
+        logger.warning("[CLONE-MGR] Could not finish shell restart notice", exc_info=True)
 
 
 def build_main_offline_status(automation):
@@ -525,6 +551,7 @@ async def _start_bot(automation):
     if flush_alerts is not None:
         await flush_alerts()
     await _finish_update_restart(automation)
+    await _finish_shell_restart(automation)
 
     main_client = getattr(automation, "main_client", None)
     main_online = bool(
