@@ -6,7 +6,7 @@ The clone accounts continue to be controlled by the existing Telethon
 user clients on that same loop.
 """
 
-__TCM_FILE_HASH__ = "clone_settings__bot_core00010"
+__TCM_FILE_HASH__ = "clone_settings__bot_core00011"
 
 
 import asyncio
@@ -320,14 +320,24 @@ async def _start_bot(automation):
     from power_monitor import start_power_monitor
     await start_power_monitor(_bot_client, _admin_user_id)
     _dispatcher = Dispatcher()
-    try:
-        _bot_username = await asyncio.to_thread(
-            _get_bot_username_sync, CLONE_MANAGER_BOT_TOKEN
-        )
-    except Exception as exc:
-        logger.error("[CLONE-MGR] Cannot resolve bot username: %s", exc)
-        await _bot_client.session.close()
-        return
+    while True:
+        try:
+            _bot_username = await asyncio.to_thread(
+                _get_bot_username_sync, CLONE_MANAGER_BOT_TOKEN
+            )
+            break
+        except Exception as exc:
+            error_text = str(exc).lower()
+            if "401" in error_text or "unauthorized" in error_text:
+                logger.error("[CLONE-MGR] Bot token was rejected: %s", exc)
+                await _bot_client.session.close()
+                return
+            logger.warning(
+                "[CLONE-MGR] Telegram unavailable while resolving bot username; "
+                "retrying in 5 seconds: %s",
+                exc,
+            )
+            await asyncio.sleep(5)
     logger.info("[CLONE-MGR] Bot identity resolved: @%s", _bot_username)
 
     from .inline_handler import register_inline_handlers
