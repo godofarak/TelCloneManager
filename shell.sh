@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# __TCM_FILE_HASH__ = "shell00005"
+# __TCM_FILE_HASH__ = "shell00006"
 set -Eeuo pipefail
 
 launch_mode() {
@@ -192,6 +192,27 @@ fi
 follow_logs "$ROOT_DIR/logs/telegram.log" "$from_start" "$show_loading"
 }
 
+restart_mode() {
+    local root_dir python_bin
+    root_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+    python_bin="${TCM_PYTHON_EXECUTABLE:-$(command -v python3.14 || command -v python3)}"
+    cd "$root_dir"
+    screen -S telegram -X quit >/dev/null 2>&1 || true
+    for _ in {1..20}; do
+        pgrep -f "^${python_bin} -u ${root_dir}/bot.py$" >/dev/null 2>&1 || break
+        pkill -TERM -f "^${python_bin} -u ${root_dir}/bot.py$" >/dev/null 2>&1 || true
+        sleep 0.2
+    done
+    mkdir -p "$root_dir/logs"
+    if command -v screen >/dev/null 2>&1; then
+        screen -dmS telegram -L -Logfile "$root_dir/logs/telegram.log" \
+            bash -c 'cd "$1" && exec "$2" -u "$1/bot.py"' _ "$root_dir" "$python_bin"
+    else
+        nohup "$python_bin" -u "$root_dir/bot.py" \
+            >>"$root_dir/runtime.stdout.log" 2>>"$root_dir/runtime.stderr.log" </dev/null &
+    fi
+}
+
 update_mode() {
 
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -338,27 +359,6 @@ is_runtime_path() {
             ;;
     esac
     return 1
-}
-
-restart_mode() {
-    local root_dir python_bin
-    root_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-    python_bin="${TCM_PYTHON_EXECUTABLE:-$(command -v python3.14 || command -v python3)}"
-    cd "$root_dir"
-    screen -S telegram -X quit >/dev/null 2>&1 || true
-    for _ in {1..20}; do
-        pgrep -f "^${python_bin} -u ${root_dir}/bot.py$" >/dev/null 2>&1 || break
-        pkill -TERM -f "^${python_bin} -u ${root_dir}/bot.py$" >/dev/null 2>&1 || true
-        sleep 0.2
-    done
-    mkdir -p "$root_dir/logs"
-    if command -v screen >/dev/null 2>&1; then
-        screen -dmS telegram -L -Logfile "$root_dir/logs/telegram.log" \
-            bash -c 'cd "$1" && exec "$2" -u "$1/bot.py"' _ "$root_dir" "$python_bin"
-    else
-        nohup "$python_bin" -u "$root_dir/bot.py" \
-            >>"$root_dir/runtime.stdout.log" 2>>"$root_dir/runtime.stderr.log" </dev/null &
-    fi
 }
 
 detect_python() {
