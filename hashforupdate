@@ -1,8 +1,8 @@
 admin_api=admin_api00005
 bot_runner=bot_runner00004
 bridge=bridge00002
-cli_client=cli_client00005
-cli_client_clean=cli_client_clean00002
+cli_client=cli_client00006
+cli_client_clean=cli_client_clean00003
 click_engine=click_engine00002
 click_hunter=click_hunter00002
 clone_settings____init__=clone_settings____init__00002
