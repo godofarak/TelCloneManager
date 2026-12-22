@@ -1,6 +1,6 @@
 """Callback and text-input handlers for the aiogram Clone Manager bot."""
 
-__TCM_FILE_HASH__ = "clone_settings__callback_handler00012"
+__TCM_FILE_HASH__ = "clone_settings__callback_handler00013"
 
 
 import asyncio
@@ -2213,7 +2213,8 @@ async def _handle_restart_action(event, data, automation):
                 [
                     ("Normal🌀", "restart:normal"),
                     ("Shell🐚", "restart:shell"),
-                ]
+                ],
+                [("Main Menu〽️", "menu:main")],
             ]),
         )
         await event.answer()
