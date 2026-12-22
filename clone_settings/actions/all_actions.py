@@ -1,6 +1,6 @@
 """Clone membership listing and selective join/leave actions."""
 
-__TCM_FILE_HASH__ = "clone_settings__actions__all_actions00005"
+__TCM_FILE_HASH__ = "clone_settings__actions__all_actions00006"
 
 import asyncio
 import html
@@ -342,12 +342,12 @@ def _report_keyboard(items, page, total_clones, user_id=None):
         row = [(str(number), "noop")]
         if item["clones"]:
             selected = selections.get(number - 1) == "left"
-            label = "Left"
+            label = "Left🔻"
             row.append((label, f"all:left:{page}:{number - 1}", "primary")
                        if selected else (label, f"all:left:{page}:{number - 1}"))
         if item.get("join_link") and len(item["clones"]) < total_clones:
             selected = selections.get(number - 1) == "join"
-            label = "Join"
+            label = "Join🔺"
             row.append((label, f"all:join:{page}:{number - 1}", "primary")
                        if selected else (label, f"all:join:{page}:{number - 1}"))
         rows.append(row)
