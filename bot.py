@@ -14,7 +14,7 @@ Features:
   - Graceful shutdown
 """
 
-__TCM_FILE_HASH__ = "bot00002"
+__TCM_FILE_HASH__ = "bot00003"
 
 import os
 import sys
@@ -296,6 +296,7 @@ class TelegramAutomation:
         self._repairing = False
         self._repair_main_task = None
         self._main_recovery_task = None
+        self._main_recovery_monitor_task = None
         self._main_recovery_lock = asyncio.Lock()
         self._source_restart_requested = False
         self._telethon_state_lock = asyncio.Lock()
@@ -484,7 +485,7 @@ class TelegramAutomation:
             name="main-session-recovery",
         )
 
-    async def _recover_main_session(self):
+    async def _recover_main_session(self, notify_failure=True):
         async with self._main_recovery_lock:
             client = None
             try:
@@ -557,11 +558,39 @@ class TelegramAutomation:
                     exc,
                     exc_info=True,
                 )
-                await self._notify_main_recovery(
-                    "❌ Main session was created, but could not connect. "
-                    "The bot is still running; you can retry session setup."
-                )
+                if notify_failure:
+                    await self._notify_main_recovery(
+                        "❌ Main session was created, but could not connect. "
+                        "The bot is still running; you can retry session setup."
+                    )
                 return False
+
+    async def _monitor_main_recovery(self, interval=60):
+        """Retry attaching the existing Main session while bootstrap mode is active."""
+        while not self._shutdown_requested and not self.main_available:
+            try:
+                latency_ms = await _telegram_latency_ms()
+                if latency_ms is None:
+                    logger.warning(
+                        "[MAIN] Telegram is unreachable; retrying Main session in %ss",
+                        interval,
+                    )
+                else:
+                    logger.info(
+                        "[MAIN] Retrying existing Main session attachment"
+                    )
+                    if await self._recover_main_session(notify_failure=False):
+                        logger.info("[MAIN] Automatic session recovery succeeded")
+                        return
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning(
+                    "[MAIN] Automatic session retry failed: %s: %s",
+                    type(exc).__name__,
+                    exc,
+                )
+            await asyncio.sleep(interval)
 
     async def _notify_main_recovery(self, text, delete_after=None):
         try:
@@ -1647,6 +1676,14 @@ class TelegramAutomation:
                 "[CLONE-MGR] Starting session-setup bot in bootstrap mode"
             )
             self._start_clone_manager()
+            if (
+                self._main_recovery_monitor_task is None
+                or self._main_recovery_monitor_task.done()
+            ):
+                self._main_recovery_monitor_task = asyncio.create_task(
+                    self._monitor_main_recovery(),
+                    name="main-session-recovery-monitor",
+                )
 
         logger.warning("=" * 60)
         logger.warning(
@@ -1705,6 +1742,16 @@ class TelegramAutomation:
             self._main_recovery_task.cancel()
             try:
                 await self._main_recovery_task
+            except asyncio.CancelledError:
+                pass
+
+        if (
+            self._main_recovery_monitor_task is not None
+            and not self._main_recovery_monitor_task.done()
+        ):
+            self._main_recovery_monitor_task.cancel()
+            try:
+                await self._main_recovery_monitor_task
             except asyncio.CancelledError:
                 pass
 

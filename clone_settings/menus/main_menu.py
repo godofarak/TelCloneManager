@@ -2,7 +2,7 @@
 Main menu for Clone Manager bot.
 """
 
-__TCM_FILE_HASH__ = "clone_settings__menus__main_menu00002"
+__TCM_FILE_HASH__ = "clone_settings__menus__main_menu00003"
 
 
 import os
@@ -82,6 +82,8 @@ def build_main_menu(automation, user_id=None):
             buttons.append([("Check for update🔁", "update:check")])
     except Exception:
         pass
+
+    buttons.append([("Restart🔅", "restart:menu")])
 
     keyboard = make_inline_keyboard(buttons)
     return text, keyboard

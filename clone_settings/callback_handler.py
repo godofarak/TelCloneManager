@@ -1,6 +1,6 @@
 """Callback and text-input handlers for the aiogram Clone Manager bot."""
 
-__TCM_FILE_HASH__ = "clone_settings__callback_handler00011"
+__TCM_FILE_HASH__ = "clone_settings__callback_handler00012"
 
 
 import asyncio
@@ -1570,6 +1570,9 @@ async def _route_callback(event, data: str, automation) -> bool:
     if data.startswith("update:"):
         await _handle_update_action(event, data)
         return True
+    if data.startswith("restart:"):
+        await _handle_restart_action(event, data, automation)
+        return True
     if data == "menu:main":
         from .actions.all_actions import confirm_main_menu_exit
         if await confirm_main_menu_exit(event):
@@ -2199,6 +2202,57 @@ async def _handle_update_action(event, data):
     elif action == "deps_remind":
         await event.edit("Okay. I will remind you in 24 hours.", buttons=None)
     await event.answer()
+
+
+async def _handle_restart_action(event, data, automation):
+    action = data.split(":", 1)[1]
+    if action == "menu":
+        await event.edit(
+            "Which restart mode would you like?",
+            buttons=make_inline_keyboard([
+                [
+                    ("Normal🌀", "restart:normal"),
+                    ("Shell🐚", "restart:shell"),
+                ]
+            ]),
+        )
+        await event.answer()
+        return
+
+    if action == "normal":
+        request_reload = getattr(automation, "request_reload", None)
+        if request_reload is None:
+            await event.answer("Normal restart is unavailable", alert=True)
+            return
+        await event.edit("Restarting normally...", buttons=None)
+        result = request_reload()
+        if not result.get("success"):
+            await event.edit(result.get("message", "Restart could not start."))
+        await event.answer()
+        return
+
+    if action == "shell":
+        query = getattr(event, "_query", None)
+        message = getattr(query, "message", None) if query else None
+        if message is None:
+            await event.answer(
+                "Shell restart is only available in a private chat.",
+                alert=True,
+            )
+            return
+        await event.edit("Restarting with Shell...", buttons=None)
+        try:
+            from .bot_core import request_shell_restart
+            request_shell_restart(message.chat.id, message.message_id)
+        except Exception:
+            logger.exception("[RESTART] Could not start Shell restart")
+            await event.edit("Shell restart could not be started.")
+            await event.answer()
+            return
+        await event.answer()
+        return
+
+    await event.answer("Unknown restart mode", alert=True)
 
 
 async def _handle_clone_mode_action(event, data: str, automation):

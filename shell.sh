@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# __TCM_FILE_HASH__ = "shell00007"
+# __TCM_FILE_HASH__ = "shell00008"
 set -Eeuo pipefail
 
 launch_mode() {
@@ -296,6 +296,7 @@ NOTICE
 README.md
 admin_api.py
 bot_runner.py
+bot.py
 bridge.py
 cli_client.py
 cli_client_clean.py

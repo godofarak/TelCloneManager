@@ -6,12 +6,13 @@ The clone accounts continue to be controlled by the existing Telethon
 user clients on that same loop.
 """
 
-__TCM_FILE_HASH__ = "clone_settings__bot_core00012"
+__TCM_FILE_HASH__ = "clone_settings__bot_core00013"
 
 
 import asyncio
 import json
 import logging
+import subprocess
 from pathlib import Path
 from urllib.request import urlopen
 from typing import Optional
@@ -82,6 +83,31 @@ def is_temp_main_user(user_id: int) -> bool:
 
 def get_bot_loop() -> Optional[asyncio.AbstractEventLoop]:
     return _bot_loop
+
+
+def request_shell_restart(chat_id: int, message_id: int) -> None:
+    root = Path(__file__).resolve().parents[1]
+    notice_path = root / "shell_restart_notice.json"
+    temporary_path = notice_path.with_suffix(".tmp")
+    temporary_path.write_text(
+        json.dumps(
+            {"chat_id": int(chat_id), "message_id": int(message_id)},
+            ensure_ascii=False,
+        ) + "\n",
+        encoding="utf-8",
+    )
+    temporary_path.replace(notice_path)
+    try:
+        subprocess.Popen(
+            ["bash", str(root / "shell.sh"), "restart"],
+            cwd=str(root),
+            start_new_session=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except Exception:
+        notice_path.unlink(missing_ok=True)
+        raise
 
 
 def get_bot_username() -> Optional[str]:
