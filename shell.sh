@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# __TCM_FILE_HASH__ = "shell00006"
+# __TCM_FILE_HASH__ = "shell00007"
 set -Eeuo pipefail
 
 launch_mode() {
@@ -134,10 +134,24 @@ follow_logs() {
     trap - INT
 }
 
-restart_bot() {
+stop_bot() {
+    local attempt
+    screen -S telegram -X stuff $'\003' >/dev/null 2>&1 || true
+    for attempt in {1..100}; do
+        if [[ -z "$(find_script_pids bot.py)" ]]; then
+            break
+        fi
+        sleep 0.2
+    done
+    if [[ -n "$(find_script_pids bot.py)" ]]; then
+        stop_script_processes bot.py
+        sleep 1
+    fi
     screen -S telegram -X quit >/dev/null 2>&1 || true
-    stop_script_processes bot.py
-    sleep 1
+}
+
+restart_bot() {
+    stop_bot
     start_screen telegram bot.py telegram.log
 }
 
@@ -168,7 +182,7 @@ show_loading="yes"
 from_start="yes"
 if ((bot_was_running)); then
     printf 'Bot is already running. Would you like to restart it or view live logs?\n'
-    printf '[R]estart  [L]ive logs  [Q]uit: '
+    printf '[R]estart  [L]ive logs  [S]hut down  [Q]uit: '
     IFS= read -r choice || choice="q"
     case "${choice,,}" in
         r|restart)
@@ -182,6 +196,11 @@ if ((bot_was_running)); then
         l|live|logs)
             show_loading="no"
             from_start="no"
+            ;;
+        s|shutdown|stop)
+            stop_bot
+            printf 'Bot shut down.\n'
+            exit 0
             ;;
         *)
             exit 0
@@ -197,12 +216,23 @@ restart_mode() {
     root_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
     python_bin="${TCM_PYTHON_EXECUTABLE:-$(command -v python3.14 || command -v python3)}"
     cd "$root_dir"
-    screen -S telegram -X quit >/dev/null 2>&1 || true
-    for _ in {1..20}; do
+    screen -S telegram -X stuff $'\003' >/dev/null 2>&1 || true
+    for _ in {1..100}; do
         pgrep -f "^${python_bin} -u ${root_dir}/bot.py$" >/dev/null 2>&1 || break
-        pkill -TERM -f "^${python_bin} -u ${root_dir}/bot.py$" >/dev/null 2>&1 || true
         sleep 0.2
     done
+    if pgrep -f "^${python_bin} -u ${root_dir}/bot.py$" >/dev/null 2>&1; then
+        pkill -INT -f "^${python_bin} -u ${root_dir}/bot.py$" >/dev/null 2>&1 || true
+        for _ in {1..50}; do
+            pgrep -f "^${python_bin} -u ${root_dir}/bot.py$" >/dev/null 2>&1 || break
+            sleep 0.2
+        done
+    fi
+    if pgrep -f "^${python_bin} -u ${root_dir}/bot.py$" >/dev/null 2>&1; then
+        pkill -TERM -f "^${python_bin} -u ${root_dir}/bot.py$" >/dev/null 2>&1 || true
+        sleep 1
+    fi
+    screen -S telegram -X quit >/dev/null 2>&1 || true
     mkdir -p "$root_dir/logs"
     if command -v screen >/dev/null 2>&1; then
         screen -dmS telegram -L -Logfile "$root_dir/logs/telegram.log" \
@@ -211,6 +241,30 @@ restart_mode() {
         nohup "$python_bin" -u "$root_dir/bot.py" \
             >>"$root_dir/runtime.stdout.log" 2>>"$root_dir/runtime.stderr.log" </dev/null &
     fi
+}
+
+shutdown_mode() {
+    local root_dir python_bin
+    root_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+    python_bin="${TCM_PYTHON_EXECUTABLE:-$(command -v python3.14 || command -v python3)}"
+    cd "$root_dir"
+    screen -S telegram -X stuff $'\003' >/dev/null 2>&1 || true
+    for _ in {1..100}; do
+        pgrep -f "^${python_bin} -u ${root_dir}/bot.py$" >/dev/null 2>&1 || break
+        sleep 0.2
+    done
+    if pgrep -f "^${python_bin} -u ${root_dir}/bot.py$" >/dev/null 2>&1; then
+        pkill -INT -f "^${python_bin} -u ${root_dir}/bot.py$" >/dev/null 2>&1 || true
+        for _ in {1..50}; do
+            pgrep -f "^${python_bin} -u ${root_dir}/bot.py$" >/dev/null 2>&1 || break
+            sleep 0.2
+        done
+    fi
+    if pgrep -f "^${python_bin} -u ${root_dir}/bot.py$" >/dev/null 2>&1; then
+        pkill -TERM -f "^${python_bin} -u ${root_dir}/bot.py$" >/dev/null 2>&1 || true
+    fi
+    screen -S telegram -X quit >/dev/null 2>&1 || true
+    printf 'Bot shut down.\n'
 }
 
 update_mode() {
@@ -708,6 +762,7 @@ fi
 case "$mode" in
     launch) launch_mode "$@" ;;
     restart) restart_mode "$@" ;;
+    shutdown) shutdown_mode "$@" ;;
     update) update_mode "$@" ;;
-    *) printf 'Usage: %s {launch|restart|update}\n' "$0" >&2; exit 2 ;;
+    *) printf 'Usage: %s {launch|restart|shutdown|update}\n' "$0" >&2; exit 2 ;;
 esac
