@@ -1,6 +1,6 @@
 """Clone membership listing and selective join/leave actions."""
 
-__TCM_FILE_HASH__ = "clone_settings__actions__all_actions00004"
+__TCM_FILE_HASH__ = "clone_settings__actions__all_actions00005"
 
 import asyncio
 import html
@@ -384,10 +384,21 @@ def render_report(items, page, total_clones, user_id=None):
         ]
         if selection_count:
             lines.insert(1, f"Selected actions: {selection_count}")
-        body = "\n----------------------\n".join(
-            _render_item(item, start + index + 1, total_clones)
-            for index, item in enumerate(visible)
-        )
+        body_lines = []
+        selections = _selected_actions.get(user_id, {})
+        for index, item in enumerate(visible):
+            item_index = start + index
+            if index:
+                body_lines.append("----------------------")
+            body_lines.append(
+                _render_item(item, item_index + 1, total_clones)
+            )
+            action = selections.get(item_index)
+            if action == "left":
+                body_lines.append("Left🔻")
+            elif action == "join":
+                body_lines.append("Join🔺")
+        body = "\n".join(body_lines)
         text = "\n".join(lines) + body
     return text, _report_keyboard(items, page, total_clones, user_id)
 
