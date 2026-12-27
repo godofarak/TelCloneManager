@@ -2,7 +2,7 @@
 Send command handler with state persistence, bridge fallback, and Dclick support.
 """
 
-__TCM_FILE_HASH__ = "handlers__send_handler00017"
+__TCM_FILE_HASH__ = "handlers__send_handler00020"
 
 
 import asyncio
@@ -930,7 +930,14 @@ async def _execute_send_with_state(
 
     if not senders:
         logger.warning("[SEND] No senders available")
-        return
+        return False
+
+    # A crash can happen after the final sender completed but before the loop
+    # checkpoint advances to cycle_completed. Do not replay that finished cycle.
+    if loop_id is not None and start_sender_index >= len(senders):
+        if seq_id:
+            unregister_sequential(seq_id)
+        return True
 
     effective_on_sent = _make_loop_send_callback(loop_id, on_sent)
 
@@ -955,10 +962,10 @@ async def _execute_send_with_state(
     if not senders:
         if seq_id:
             unregister_sequential(seq_id)
-        return
+        return False
 
     if rep_chat_id is not None:
-        await _execute_reply_chain_loop(
+        result = await _execute_reply_chain_loop(
             automation, chat_target, text, include_me, delay, None,
             selected_clients=clone_clients,
             selected_names=clone_names,
@@ -980,7 +987,7 @@ async def _execute_send_with_state(
         )
         if seq_id:
             unregister_sequential(seq_id)
-        return
+        return result
 
     bridge_id = BRIDGE_GROUP
     identity_cache = {}
@@ -999,7 +1006,7 @@ async def _execute_send_with_state(
         except Exception as e:
             logger.error(f"[SEND] Pre-bridge failed: {e}")
 
-    if delay == 0:
+    if delay == 0 and not button_text and loop_id is None:
         async def _send_batch_one(c, n):
             rendered_text = await _render_sender_text(
                 c, text, identity_cache
@@ -1029,7 +1036,10 @@ async def _execute_send_with_state(
             for c, n in senders
         ]
         results = await asyncio.gather(*tasks, return_exceptions=True)
-        ok = sum(1 for r in results if r is True)
+        ok = sum(
+            1 for r in results
+            if not isinstance(r, BaseException) and bool(r)
+        )
         logger.info(
             f"[SEND] Batch: ✓{ok} ✗{len(results)-ok} "
             f"→ {effective_target!r}"
@@ -1037,6 +1047,7 @@ async def _execute_send_with_state(
         await _edit_status(status_message, initial_status_text)
         if seq_id:
             unregister_sequential(seq_id)
+        return ok == len(results)
     else:
         params = {
             "text": text, "include_me": include_me, "delay": delay,
@@ -1081,74 +1092,54 @@ async def _execute_send_with_state(
                 )
 
 
-            if button_text and len(senders) > 1:
-                pending = []
-                for i, (c, n) in enumerate(senders):
-                    task = asyncio.create_task(_send_one(c, n))
-                    pending.append((n, task))
-                    if i < len(senders) - 1:
-                        await asyncio.sleep(delay)
-
-                for n, task in pending:
-                    try:
-                        result = await task
-                        if result is True:
-                            update_sequential_progress(
-                                seq_id, n, delay_after=0
-                            )
-                        else:
-                            logger.warning(
-                                "[SEND] [%s] Send/click operation failed",
-                                n,
-                            )
-                    except Exception as exc:
-                        logger.error(
-                            "[SEND] [%s] Independent send task failed: %s",
-                            n,
-                            exc,
-                        )
-            else:
-                for i, (c, n) in enumerate(senders):
-                    absolute_index = start_sender_index + i
+            all_success = True
+            for i, (c, n) in enumerate(senders):
+                absolute_index = start_sender_index + i
+                if loop_id is not None:
+                    update_loop_progress(
+                        loop_id[0], loop_id[1],
+                        phase="sending",
+                        current_sender_index=absolute_index,
+                        current_sender_name=n,
+                        next_sender_index=absolute_index,
+                        last_action="starting_sender",
+                    )
+                result = await _send_one(c, n)
+                is_last = i == len(senders) - 1
+                delay_after = 0 if is_last else delay
+                if result:
+                    sent_id = getattr(result, "id", None)
                     if loop_id is not None:
                         update_loop_progress(
                             loop_id[0], loop_id[1],
-                            phase="sending",
+                            phase="sender_completed",
+                            next_sender_index=absolute_index + 1,
                             current_sender_index=absolute_index,
                             current_sender_name=n,
-                            next_sender_index=absolute_index,
-                            last_action="starting_sender",
+                            last_sent_message_id=sent_id,
+                            last_sent_at=time.time(),
+                            last_action="sender_completed",
                         )
-                    result = await _send_one(c, n)
-                    is_last = (i == len(senders) - 1)
-                    delay_after = 0 if is_last else delay
-                    if result:
-                        sent_id = getattr(result, "id", None)
-                        if loop_id is not None:
-                            update_loop_progress(
-                                loop_id[0], loop_id[1],
-                                phase="sender_completed",
-                                next_sender_index=absolute_index + 1,
-                                current_sender_index=absolute_index,
-                                current_sender_name=n,
-                                last_sent_message_id=sent_id,
-                                last_action="sender_completed",
-                            )
-                        update_sequential_progress(
-                            seq_id, n, delay_after=delay_after
-                        )
-                    elif loop_id is not None:
-                        update_loop_progress(
-                            loop_id[0], loop_id[1],
-                            phase="sender_failed",
-                            current_sender_index=absolute_index,
-                            current_sender_name=n,
-                            next_sender_index=absolute_index,
-                            last_action="sender_failed",
-                        )
-                    if not is_last:
-                        await asyncio.sleep(delay)
+                    update_sequential_progress(
+                        seq_id, n, delay_after=delay_after
+                    )
+                elif loop_id is not None:
+                    all_success = False
+                    update_loop_progress(
+                        loop_id[0], loop_id[1],
+                        phase="sender_failed",
+                        current_sender_index=absolute_index,
+                        current_sender_name=n,
+                        next_sender_index=absolute_index,
+                        last_action="sender_failed",
+                    )
+                    # Keep the checkpoint at the first failed sender so a
+                    # retry cannot skip it or resend earlier successful ones.
+                    break
+                if not is_last and delay:
+                    await asyncio.sleep(delay)
             await _edit_status(status_message, initial_status_text)
+            return all_success
         finally:
             unregister_sequential(seq_id)
 
@@ -1181,6 +1172,7 @@ async def _send_loop(
     clone_indices=None,
 ):
     chat_id = key[0]
+    retry_attempt = 0
 
     if initial_sleep > 0:
         logger.info(
@@ -1189,7 +1181,6 @@ async def _send_loop(
         try:
             await asyncio.sleep(initial_sleep)
         except asyncio.CancelledError:
-            unregister_loop(chat_id, text)
             raise
 
     persisted = get_all_loops().get(f"{chat_id}:{text}", {})
@@ -1204,6 +1195,11 @@ async def _send_loop(
     waiting_for_senders = False
     try:
         while True:
+            if resume_current_cycle:
+                persisted = get_all_loops().get(f"{chat_id}:{text}", {})
+                start_sender_index = int(
+                    persisted.get("next_sender_index", start_sender_index) or 0
+                )
             if not resume_current_cycle:
                 iteration += 1
             resume_current_cycle = False
@@ -1239,37 +1235,67 @@ async def _send_loop(
                 await asyncio.sleep(min(5, sleep_interval))
                 continue
             waiting_for_senders = False
-            if rep_chat_id is not None:
-                await _execute_reply_chain_loop(
-                    automation, chat_target, text, include_me, delay,
-                    loop_interval,
-                    selected_clients=cycle_clients,
-                    selected_names=cycle_names,
-                    rep_chat_id=rep_chat_id,
-                    reply_sender_ids=reply_sender_ids,
-                    button_text=button_text,
-                    click_chain_delay=click_chain_delay,
-                    reply_timeout=reply_timeout,
-                    loop_id=loop_id,
+            try:
+                if rep_chat_id is not None:
+                    cycle_ok = await _execute_reply_chain_loop(
+                        automation, chat_target, text, include_me, delay,
+                        loop_interval,
+                        selected_clients=cycle_clients,
+                        selected_names=cycle_names,
+                        rep_chat_id=rep_chat_id,
+                        reply_sender_ids=reply_sender_ids,
+                        button_text=button_text,
+                        click_chain_delay=click_chain_delay,
+                        reply_timeout=reply_timeout,
+                        loop_id=loop_id,
+                        start_sender_index=start_sender_index,
+                    )
+                else:
+                    cycle_ok = await _execute_send_with_state(
+                        automation, chat_target, text, include_me, delay,
+                        button_text=button_text,
+                        click_chain_delay=click_chain_delay,
+                        reply_text=reply_text,
+                        if_structure=if_structure,
+                        selected_clients=cycle_clients,
+                        selected_names=cycle_names,
+                        reply_to=reply_to,
+                        dclick_text=dclick_text,
+                        dclick_delay=dclick_delay,
+                        status_message=status_message,
+                        initial_status_text=initial_status_text,
+                        loop_id=loop_id,
+                        start_sender_index=start_sender_index,
+                        sender_order=cycle_sender_order,
+                    )
+                if cycle_ok is False:
+                    raise RuntimeError("one or more loop sends failed")
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                retry_attempt += 1
+                retry_delay = min(60, 5 * (2 ** min(retry_attempt - 1, 4)))
+                persisted = get_all_loops().get(f"{chat_id}:{text}", {})
+                start_sender_index = int(
+                    persisted.get("next_sender_index", start_sender_index) or 0
                 )
-            else:
-                await _execute_send_with_state(
-                    automation, chat_target, text, include_me, delay,
-                    button_text=button_text,
-                    click_chain_delay=click_chain_delay,
-                    reply_text=reply_text,
-                    if_structure=if_structure,
-                    selected_clients=cycle_clients,
-                    selected_names=cycle_names,
-                    reply_to=reply_to,
-                    dclick_text=dclick_text,
-                    dclick_delay=dclick_delay,
-                    status_message=status_message,
-                    initial_status_text=initial_status_text,
-                    loop_id=loop_id,
-                    start_sender_index=start_sender_index,
-                    sender_order=cycle_sender_order,
+                update_loop_progress(
+                    chat_id, text,
+                    iteration=iteration,
+                    phase="retrying",
+                    next_sender_index=start_sender_index,
+                    last_action=f"retry:{type(e).__name__}",
                 )
+                logger.error(
+                    '[LOOP] Cycle failed for "%s"; preserving state and '
+                    "retrying in %ss (attempt %s): %s: %s",
+                    text, retry_delay, retry_attempt, type(e).__name__, e,
+                    exc_info=True,
+                )
+                resume_current_cycle = True
+                await asyncio.sleep(retry_delay)
+                continue
+            retry_attempt = 0
             update_loop_iteration(chat_id, text)
             if loop_id is not None:
                 update_loop_progress(
@@ -1314,9 +1340,11 @@ async def _send_loop(
         )
     except Exception as e:
         logger.error(f"[LOOP] ✗ Error: {e}")
-
-
-        unregister_loop(chat_id, text)
+        update_loop_progress(
+            chat_id, text,
+            phase="retrying",
+            last_action=f"unhandled:{type(e).__name__}",
+        )
     finally:
         automation.loops.remove(key)
 
@@ -1440,6 +1468,7 @@ async def _execute_reply_chain_loop(
     on_actions_complete=None,
     click_reply_to_sent=False,
     loop_id=None,
+    start_sender_index=0,
 ):
     """Send one reply-triggered chain iteration.
 
@@ -1454,7 +1483,8 @@ async def _execute_reply_chain_loop(
         senders.append((automation.main_client, "Main"))
     senders.extend(zip(clients, names))
     if not senders:
-        return
+        return False
+    all_success = True
 
     accepted_sender_ids = {
         int(user_id)
@@ -1463,7 +1493,12 @@ async def _execute_reply_chain_loop(
     }
     if not accepted_sender_ids:
         logger.error("[REP] Reply sender IDs are missing; stopping chain")
-        return
+        return False
+
+    if loop_id is not None and start_sender_index >= len(senders):
+        return True
+    if start_sender_index:
+        senders = senders[start_sender_index:]
 
     effective_on_sent = _make_loop_send_callback(loop_id, on_sent)
 
@@ -1481,7 +1516,17 @@ async def _execute_reply_chain_loop(
         except Exception as exc:
             logger.error("[SEND] Reply-chain bridge failed: %s", exc)
 
-    for index, (client, name) in enumerate(senders):
+    for offset, (client, name) in enumerate(senders):
+        index = start_sender_index + offset
+        if loop_id is not None:
+            update_loop_progress(
+                loop_id[0], loop_id[1],
+                phase="sending",
+                current_sender_index=index,
+                current_sender_name=name,
+                next_sender_index=index,
+                last_action="starting_sender",
+            )
 
 
         reply_event = asyncio.Event()
@@ -1516,11 +1561,33 @@ async def _execute_reply_chain_loop(
                 click_reply_to_sent=click_reply_to_sent,
             )
             if sent is False or sent is None:
+                all_success = False
+                if loop_id is not None:
+                    update_loop_progress(
+                        loop_id[0], loop_id[1],
+                        phase="sender_failed",
+                        current_sender_index=index,
+                        current_sender_name=name,
+                        next_sender_index=index,
+                        last_action="sender_failed",
+                    )
                 logger.warning(
                     "[REP] [%s] Message was not sent; skipping to the next sender",
                     name,
                 )
-                continue
+                break
+
+            if loop_id is not None:
+                update_loop_progress(
+                    loop_id[0], loop_id[1],
+                    phase="sender_completed",
+                    current_sender_index=index,
+                    current_sender_name=name,
+                    next_sender_index=index + 1,
+                    last_sent_message_id=getattr(sent, "id", None),
+                    last_sent_at=time.time(),
+                    last_action="sender_completed",
+                )
 
 
             reply_handler.reply_to_id = sent.id
@@ -1541,10 +1608,21 @@ async def _execute_reply_chain_loop(
                         name, reply_timeout,
                     )
         except Exception:
+            all_success = False
+            if loop_id is not None:
+                update_loop_progress(
+                    loop_id[0], loop_id[1],
+                    phase="sender_failed",
+                    current_sender_index=index,
+                    current_sender_name=name,
+                    next_sender_index=index,
+                    last_action="sender_failed",
+                )
             logger.exception(
                 "[REP] [%s] Sender failed; continuing with the next sender",
                 name,
             )
+            break
         finally:
             reply_handler.closed = True
             client.remove_event_handler(reply_handler)
@@ -1553,11 +1631,12 @@ async def _execute_reply_chain_loop(
             logger.info("[REP] Waiting %ss before the next sender", delay)
             await asyncio.sleep(delay)
 
-    if on_actions_complete is not None:
+    if all_success and on_actions_complete is not None:
         try:
             on_actions_complete(None)
         except Exception as e:
             logger.debug("[REP] Completion callback failed: %s", e)
+    return all_success
 
 
 def _make_designated_reply_handler(

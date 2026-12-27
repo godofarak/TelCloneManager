@@ -6,7 +6,7 @@ The clone accounts continue to be controlled by the existing Telethon
 user clients on that same loop.
 """
 
-__TCM_FILE_HASH__ = "clone_settings__bot_core00013"
+__TCM_FILE_HASH__ = "clone_settings__bot_core00015"
 
 
 import asyncio
@@ -199,9 +199,12 @@ async def _finish_shell_restart(automation):
 
 
 def build_main_offline_status(automation):
+    from state_persistence import get_all_loops
+
     clones = list(getattr(automation, "clone_clients", []) or [])
     online = sum(1 for client in clones if client.is_connected())
-    loops = len(getattr(getattr(automation, "loops", None), "active", {}))
+    active_loops = len(getattr(getattr(automation, "loops", None), "active", {}))
+    saved_loops = len(get_all_loops())
     mirror = "ON ✅" if getattr(automation, "mirror_mode", False) else "OFF ❌"
     return (
         "🤖 **Clone Manager**\n\n"
@@ -209,7 +212,7 @@ def build_main_offline_status(automation):
         "📊 **Current Status:**\n"
         f"  • Clones: {online}/{len(clones)} online\n"
         f"  • Mirror: {mirror}\n"
-        f"  • Loops: {loops}\n\n"
+        f"  • Loops: {active_loops} active / {saved_loops} saved\n\n"
         "Main account is not connected. Use the button below to create its session."
     )
 
@@ -431,6 +434,9 @@ async def _start_bot(automation):
 
         clone_count = len(automation.clone_clients)
         online = sum(1 for client in automation.clone_clients if client.is_connected())
+        from state_persistence import get_all_loops
+        saved_loop_count = len(get_all_loops())
+        active_loop_count = len(automation.loops.active)
         keyboard = None
         if getattr(automation, "main_client", None) is None:
             from .utils.keyboards import make_inline_keyboard
@@ -443,7 +449,8 @@ async def _start_bot(automation):
             f"📊 **Current Status:**\n"
             f"  • Clones: {online}/{clone_count} online\n"
             f"  • Mirror: {'ON ✅' if automation.mirror_mode else 'OFF ❌'}\n"
-            f"  • Loops: {len(automation.loops.active)}\n\n"
+            f"  • Loops: {active_loop_count} active / "
+            f"{saved_loop_count} saved\n\n"
             + (
                 "Main account is not connected. Use the button below to create its session."
                 if keyboard is not None else
