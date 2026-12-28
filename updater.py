@@ -2,7 +2,7 @@
 
 """Safe GitHub updater and Telegram update notifier for TelCloneManager."""
 
-__TCM_FILE_HASH__ = "updater00013"
+__TCM_FILE_HASH__ = "updater00014"
 
 import asyncio
 import base64
@@ -539,13 +539,21 @@ async def _show_already_up_to_date(bot, request):
     chat_id = request.get("chat_id")
     if not chat_id:
         return
-    await _edit_or_send(
+    message_id = request.get("message_id")
+    main_menu_fallback = {
+        "inline_keyboard": [[
+            {"text": "Main Menu", "callback_data": "menu:main"}
+        ]]
+    }
+    result = await _edit_or_send(
         bot,
         chat_id,
-        request.get("message_id"),
+        message_id,
         "Already up to date.",
-        None,
+        main_menu_fallback,
     )
+    if not message_id:
+        message_id = _message_id(result)
     try:
         menu = await asyncio.to_thread(
             _api_call,
@@ -555,13 +563,19 @@ async def _show_already_up_to_date(bot, request):
         )
         if menu.get("error") or not menu.get("text"):
             raise RuntimeError(menu.get("error", "Main menu is unavailable"))
-        await bot.send_message(
+        await _edit_or_send(
+            bot,
             chat_id,
+            message_id,
             menu["text"],
-            reply_markup=menu.get("reply_markup"),
+            menu.get("reply_markup"),
         )
-    except Exception:
-        logger.warning("Could not send main menu after update check", exc_info=True)
+    except Exception as exc:
+        logger.warning(
+            "Could not show main menu after update check; fallback button remains: %s",
+            exc,
+            exc_info=True,
+        )
 
 
 def _status_admin_id():
