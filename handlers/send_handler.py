@@ -2,7 +2,7 @@
 Send command handler with state persistence, bridge fallback, and Dclick support.
 """
 
-__TCM_FILE_HASH__ = "handlers__send_handler00020"
+__TCM_FILE_HASH__ = "handlers__send_handler00021"
 
 
 import asyncio
@@ -1568,14 +1568,14 @@ async def _execute_reply_chain_loop(
                         phase="sender_failed",
                         current_sender_index=index,
                         current_sender_name=name,
-                        next_sender_index=index,
+                        next_sender_index=index + 1,
                         last_action="sender_failed",
                     )
                 logger.warning(
                     "[REP] [%s] Message was not sent; skipping to the next sender",
                     name,
                 )
-                break
+                continue
 
             if loop_id is not None:
                 update_loop_progress(
@@ -1615,14 +1615,14 @@ async def _execute_reply_chain_loop(
                     phase="sender_failed",
                     current_sender_index=index,
                     current_sender_name=name,
-                    next_sender_index=index,
+                    next_sender_index=index + 1,
                     last_action="sender_failed",
                 )
             logger.exception(
                 "[REP] [%s] Sender failed; continuing with the next sender",
                 name,
             )
-            break
+            continue
         finally:
             reply_handler.closed = True
             client.remove_event_handler(reply_handler)
