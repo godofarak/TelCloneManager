@@ -1,5 +1,5 @@
 
-__TCM_FILE_HASH__ = "click_engine00002"
+__TCM_FILE_HASH__ = "click_engine00003"
 
 import asyncio
 import logging
@@ -317,6 +317,7 @@ async def _poll_for_edits(
     poll_interval: float = 1.5,
     reply_to_msg_id: Optional[int] = None,
     allow_same_message: bool = False,
+    try_message=None,
 ):
     """
     Periodically re-fetch recent messages to catch edits that added buttons.
@@ -352,9 +353,12 @@ async def _poll_for_edits(
                     if found_event.is_set():
                         break
 
-                    success, clicked_id = await try_click_message(
-                        msg, step_target, session_name
-                    )
+                    if try_message is None:
+                        success, clicked_id = await try_click_message(
+                            msg, step_target, session_name
+                        )
+                    else:
+                        success, clicked_id = await try_message(msg)
                     if success:
                         result["success"] = True
                         result["clicked_id"] = clicked_id
@@ -438,7 +442,23 @@ async def _handle_single_step_click(
 
     
     found_event = asyncio.Event()
+    click_lock = asyncio.Lock()
     result = {"success": False, "clicked_id": None}
+
+    async def _try_message_once(message):
+        # Message, edit, and polling handlers can observe one button together.
+        # Serialize attempts and stop after the first successful click.
+        async with click_lock:
+            if found_event.is_set():
+                return (False, None)
+            success, clicked_id = await try_click_message(
+                message, step_target, session_name
+            )
+            if success:
+                result["success"] = True
+                result["clicked_id"] = clicked_id
+                found_event.set()
+            return (success, clicked_id)
 
     async def _on_new_message(event):
         if found_event.is_set():
@@ -454,13 +474,7 @@ async def _handle_single_step_click(
         if not event.message.buttons:
             return
 
-        success, clicked_id = await try_click_message(
-            event.message, step_target, session_name
-        )
-        if success:
-            result["success"] = True
-            result["clicked_id"] = clicked_id
-            found_event.set()
+        await _try_message_once(event.message)
 
     async def _on_message_edited(event):
         if found_event.is_set():
@@ -480,13 +494,7 @@ async def _handle_single_step_click(
             f"[CLICK] [{session_name}] Message {event.id} edited "
             f"— checking for buttons…"
         )
-        success, clicked_id = await try_click_message(
-            event.message, step_target, session_name
-        )
-        if success:
-            result["success"] = True
-            result["clicked_id"] = clicked_id
-            found_event.set()
+        await _try_message_once(event.message)
 
     new_handler = client.on(
         events.NewMessage(chats=chat_id)
@@ -504,6 +512,7 @@ async def _handle_single_step_click(
                 after_msg_id, found_event, result,
                 reply_to_msg_id=reply_to_msg_id,
                 allow_same_message=allow_same_message,
+                try_message=_try_message_once,
             )
         )
 
