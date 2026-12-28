@@ -2,7 +2,7 @@
 
 """Safe GitHub updater and Telegram update notifier for TelCloneManager."""
 
-__TCM_FILE_HASH__ = "updater00011"
+__TCM_FILE_HASH__ = "updater00012"
 
 import asyncio
 import base64
@@ -771,14 +771,38 @@ async def _run_update_script(bot, request):
                 progress_file.read_text(encoding="utf-8", errors="replace")
                 if progress_file.is_file() else ""
             )
+            requirements_changed = (
+                "requirements.txt changed; creating an isolated virtual environment..."
+                in progress_text
+            )
+            dependencies_installed = (
+                "All requirements installed successfully in the isolated venv."
+                in progress_text
+            )
             if "Update completed successfully. Backup:" not in progress_text:
                 clear_pending_update_menu()
             if chat_id:
+                if requirements_changed and dependencies_installed:
+                    completion_text = (
+                        "Update completed. The requirements were installed, and the "
+                        "bot stayed running through its startup check. No immediate "
+                        "dependency error was detected."
+                    )
+                elif requirements_changed:
+                    completion_text = (
+                        "The source update completed, but dependency installation was "
+                        "not confirmed. Please check the update log and manually "
+                        "review the package versions in requirements.txt."
+                    )
+                else:
+                    completion_text = (
+                        "Update completed successfully. The bot is restarting..."
+                    )
                 await _safe_update_status(
                     bot,
                     chat_id,
                     status_message_id,
-                    "Update completed successfully. The bot is restarting...",
+                    completion_text,
                 )
             _save_installed_state(target_commit)
             _restart_if_source_changed()
@@ -799,18 +823,27 @@ async def _run_update_script(bot, request):
                     bot,
                     chat_id,
                     status_message_id,
-                    "Dependency update is required before the source can start.\n"
-                    "This may take 15-30 minutes depending on the system.",
+                    "Dependency installation failed, so the new source was not "
+                    "started. Review the attached pip error and manually fix or "
+                    "install the exact versions in requirements.txt.",
                     _dependency_keyboard(),
                 )
             return
         clear_pending_update_menu()
+        progress_text = (
+            progress_file.read_text(encoding="utf-8", errors="replace")
+            if progress_file.is_file() else ""
+        )
+        requirements_changed = (
+            "requirements.txt changed; creating an isolated virtual environment..."
+            in progress_text
+        )
         error_text = (
             f"Update script failed with exit code {return_code}.\n"
             f"Last log line: {last_line or 'no output'}\n"
         )
-        if progress_file.is_file():
-            error_text += "\n" + progress_file.read_text(encoding="utf-8", errors="replace")
+        if progress_text:
+            error_text += "\n" + progress_text
         if chat_id:
             try:
                 await _send_error(bot, chat_id, error_text)
@@ -818,7 +851,13 @@ async def _run_update_script(bot, request):
                     bot,
                     chat_id,
                     status_message_id,
-                    "⚠️ Update failed. See the log file.",
+                    (
+                        "⚠️ The update or startup check failed after requirements "
+                        "changed. Review the report and manually check the package "
+                        "versions in requirements.txt."
+                        if requirements_changed
+                        else "⚠️ Update failed. See the log file."
+                    ),
                 )
                 _schedule_message_deletion(bot, chat_id, status_message_id, 60)
             except Exception as notify_exc:
