@@ -2,7 +2,7 @@
 
 """Safe GitHub updater and Telegram update notifier for TelCloneManager."""
 
-__TCM_FILE_HASH__ = "updater00012"
+__TCM_FILE_HASH__ = "updater00013"
 
 import asyncio
 import base64
@@ -263,6 +263,8 @@ def _remote_manifest():
 def _marker_path(key):
     if key == "requirements":
         return ROOT / "requirements.txt"
+    if key == "shell":
+        return ROOT / "shell.sh"
     if key.endswith("____init__"):
         package = key[: -len("____init__")].replace("__", "/")
         return ROOT / package / "__init__.py"
