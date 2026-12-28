@@ -2,7 +2,7 @@
 Loop actions — stop all loops, toggle mirror.
 """
 
-__TCM_FILE_HASH__ = "clone_settings__actions__loop_actions00003"
+__TCM_FILE_HASH__ = "clone_settings__actions__loop_actions00005"
 
 
 import logging
@@ -41,19 +41,19 @@ async def handle_loop_action(event, data: str, automation):
 
 async def _stop_all_loops(event, automation):
     """Stop all active loops."""
-    if not automation.loops.active:
-        await event.answer("ℹ️ No active loops to stop", alert=True)
-        return
+    all_keys = set(automation.loops.active)
 
-    count = len(automation.loops.active)
+    try:
+        from state_persistence import get_all_loops
+        all_keys.update(
+            (info.get("chat_id"), info.get("text"))
+            for info in get_all_loops().values()
+            if info.get("chat_id") is not None and info.get("text") is not None
+        )
+    except Exception:
+        logger.debug("[CLONE-MGR] Could not enumerate saved loops", exc_info=True)
 
-    
-    all_keys = list(automation.loops.active.keys())
-
-    
     cancelled = await automation.loops.cancel_all()
-
-    
     try:
         from state_persistence import unregister_loop
         for key in all_keys:
@@ -63,6 +63,10 @@ async def _stop_all_loops(event, automation):
                 pass
     except Exception as e:
         logger.error(f"[CLONE-MGR] State cleanup failed: {e}")
+
+    if not cancelled and not all_keys:
+        await event.answer("ℹ️ No active loops to stop", alert=True)
+        return
 
     logger.info(f"[CLONE-MGR] ✓ Stopped {cancelled} loop(s)")
 

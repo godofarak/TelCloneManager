@@ -1,5 +1,5 @@
 
-__TCM_FILE_HASH__ = "loop_manager00003"
+__TCM_FILE_HASH__ = "loop_manager00004"
 
 import asyncio
 import logging
@@ -68,6 +68,14 @@ class LoopRegistry:
             task = self.active.pop(matching_key, None)
             if task is not None:
                 await cancel_loop_task(task, matching_key)
+        return True
+
+    async def cancel_exact(self, key: LoopKey) -> bool:
+        """Cancel only the task registered under the exact key."""
+        task = self.active.pop(key, None)
+        if task is None:
+            return False
+        await cancel_loop_task(task, key)
         return True
 
     async def cancel_all(self) -> int:

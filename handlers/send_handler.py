@@ -2,7 +2,7 @@
 Send command handler with state persistence, bridge fallback, and Dclick support.
 """
 
-__TCM_FILE_HASH__ = "handlers__send_handler00021"
+__TCM_FILE_HASH__ = "handlers__send_handler00022"
 
 
 import asyncio
@@ -40,12 +40,52 @@ from state_persistence import (
 logger = logging.getLogger("TG-Auto")
 
 NO_TRACE_DELETE_DELAY = 5.0
+_ACTIVE_SEND_TASKS = {}
 SEND_EVENT_DB_PATH = (
     Path(__file__).resolve().parents[1]
     / "sessions"
     / "_send_event_claims.sqlite3"
 )
 SEND_EVENT_CLAIM_TTL = 30 * 24 * 60 * 60
+
+
+def track_active_send_task(chat_id, text, task, kind="finite"):
+    """Track cancellable sends by their source chat and exact message text."""
+    key = (int(chat_id), str(text))
+    tasks = _ACTIVE_SEND_TASKS.setdefault(key, {})
+    tasks[task] = kind
+
+    def _remove(done_task):
+        current = _ACTIVE_SEND_TASKS.get(key)
+        if current is None:
+            return
+        current.pop(done_task, None)
+        if not current:
+            _ACTIVE_SEND_TASKS.pop(key, None)
+
+    task.add_done_callback(_remove)
+
+
+async def cancel_active_send_tasks(chat_id=None, text=None, kinds=None):
+    """Cancel active sends matching the supplied chat, text, and task kinds."""
+    selected_kinds = set(kinds) if kinds is not None else None
+    current_task = asyncio.current_task()
+    matches = []
+    for (source_chat_id, source_text), tasks in list(_ACTIVE_SEND_TASKS.items()):
+        if chat_id is not None and source_chat_id != int(chat_id):
+            continue
+        if text is not None and source_text != str(text):
+            continue
+        for task, kind in list(tasks.items()):
+            if task is current_task or task.done():
+                continue
+            if selected_kinds is None or kind in selected_kinds:
+                matches.append(task)
+    for task in matches:
+        task.cancel()
+    if matches:
+        await asyncio.gather(*matches, return_exceptions=True)
+    return len(matches)
 
 
 def _claim_send_event(event):
@@ -242,6 +282,20 @@ def register_send_handler(automation):
             )
             return
 
+        current_task = asyncio.current_task()
+        if current_task is not None:
+            track_active_send_task(
+                event.chat_id,
+                parsed["text"],
+                current_task,
+                kind=(
+                    "loop"
+                    if parsed.get("loop_interval") is not None
+                    and parsed.get("send_count") is None
+                    else "finite"
+                ),
+            )
+
         chat_target = await auto_extract_chat_target(
             automation.main_client, event,
             automation.clone_clients, automation.clone_names,
@@ -299,7 +353,7 @@ def register_send_handler(automation):
         if loop_interval is not None:
             reply_lines.append(
                 f"🔁 Loop   : every {loop_interval}s "
-                f"(stop with `stop \"{text}\"`)"
+                f"(stop with `stoploop \"{text}\"`)"
             )
         base_status_text = "\n".join(reply_lines)
         if send_count is not None and loop_interval is not None:
@@ -450,6 +504,7 @@ def register_send_handler(automation):
                     progress_state=progress_state,
                 )
             )
+            track_active_send_task(event.chat_id, text, task, kind="finite")
             await automation.loops.register(key, task)
         elif loop_interval is not None:
             register_loop(event.chat_id, text, params)
@@ -477,6 +532,7 @@ def register_send_handler(automation):
                     clone_indices=clone_indices,
                 )
             )
+            track_active_send_task(event.chat_id, text, task, kind="loop")
             await automation.loops.register(key, task)
         else:
             await _execute_send_with_state(
@@ -1436,6 +1492,7 @@ async def resume_all_loops(automation):
                         clone_indices=params.get("clone_indices"),
                     )
                 )
+                track_active_send_task(chat_id, text, task, kind="loop")
                 await automation.loops.register(key, task)
                 logger.info(f"[RESUME] ✓ Resumed loop: {loop_id}")
 
@@ -1790,6 +1847,9 @@ async def resume_all_bounded_sends(automation):
                         progress_state=state,
                     ),
                     name=f"resume-send-{progress_id}",
+                )
+                track_active_send_task(
+                    source_chat_id, text, task, kind="finite"
                 )
                 await automation.loops.register(key, task)
                 logger.info(

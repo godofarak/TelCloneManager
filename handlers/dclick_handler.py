@@ -1,6 +1,6 @@
 """Persistent button disappearance click commands."""
 
-__TCM_FILE_HASH__ = "handlers__dclick_handler00002"
+__TCM_FILE_HASH__ = "handlers__dclick_handler00003"
 
 
 import asyncio
@@ -343,7 +343,6 @@ def register_dclick_handler(automation):
                 await event.edit(text, parse_mode=None)
             except Exception:
                 return
-            asyncio.create_task(_delete_later(event))
             return
 
         if task is not None and not task.done():
@@ -359,7 +358,6 @@ def register_dclick_handler(automation):
             )
         except Exception:
             return
-        asyncio.create_task(_delete_later(event))
 
     @automation.main_client.on(events.NewMessage())
     async def _new_message(event):

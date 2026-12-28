@@ -2,7 +2,7 @@
 Handler for hunt-click commands: mainclick, cloneNclick, mainDclick, stopclick.
 """
 
-__TCM_FILE_HASH__ = "handlers__click_handler00002"
+__TCM_FILE_HASH__ = "handlers__click_handler00003"
 
 
 import asyncio
@@ -289,7 +289,7 @@ def register_click_handler(automation):
 
             parsed = parse_stop_click_command(event.raw_text)
             if not parsed:
-                await event.reply(
+                await event.edit(
                     "⚠️ Invalid. Use: `stopclick` or `stopclick \"button text\"`"
                 )
                 return
@@ -297,7 +297,7 @@ def register_click_handler(automation):
             target_button = parsed["button_text"]
 
             if not _active_hunts:
-                await event.reply("ℹ️ No hunt-clicks running.")
+                await event.edit("ℹ️ No hunt-clicks running.")
                 return
 
             stopped_count = 0
@@ -316,10 +316,10 @@ def register_click_handler(automation):
                         logger.error(f"[CLICK-CMD] Stop error: {e}")
 
             if stopped_count == 0:
-                await event.reply(f"ℹ️ No hunt-click found for `{target_button}`")
+                await event.edit(f"ℹ️ No hunt-click found for `{target_button}`")
             else:
                 details = "\n".join(stopped_details)
-                await event.reply(
+                await event.edit(
                     f"🛑 **Stopped {stopped_count} hunt-click(s):**\n{details}"
                 )
                 logger.info(f"[CLICK-CMD] Stopped {stopped_count} hunt-click(s)")

@@ -1,5 +1,5 @@
 
-__TCM_FILE_HASH__ = "handlers__status_handler00003"
+__TCM_FILE_HASH__ = "handlers__status_handler00005"
 
 import logging
 
@@ -111,9 +111,9 @@ def register_status_handler(automation):
                 interval = params.get("loop_interval", "?")
                 lines.append(
                     f'• `{item.get("chat_id")}` → "{item.get("text")}" '
-                    f'(every {interval}s) | stop: `stop "{item.get("text")}"`'
+                    f'(every {interval}s) | stop: `stoploop "{item.get("text")}"`'
                 )
         try:
-            await event.edit("\n".join(lines), parse_mode=None)
+            await event.edit("\n".join(lines), parse_mode="md")
         except Exception:
-            await event.reply("\n".join(lines), parse_mode=None)
+            await event.reply("\n".join(lines), parse_mode="md")
