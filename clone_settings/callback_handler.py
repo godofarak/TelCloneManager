@@ -633,34 +633,60 @@ async def _edit_clone_mode_menu(event, automation):
 async def _edit_watermark_menu(event, user_id):
     from .menus.clone_mode import build_watermark_settings_menu
     from .normal_mode_store import CLONE_MODE_DIR, load_settings
+    from watermark_engine import add_image_watermark
 
     text, keyboard = build_watermark_settings_menu(_watermark_menu_data(user_id))
     query = getattr(event, "_query", None)
     message = getattr(query, "message", None) if query else None
     photo_name = load_settings()["clone"].get("photo", "")
     photo_path = CLONE_MODE_DIR / photo_name if photo_name else None
+    preview_path = None
+    if photo_path and photo_path.is_file():
+        try:
+            with tempfile.NamedTemporaryFile(
+                prefix="tcm_wm_preview_", suffix=".jpg", delete=False
+            ) as preview_file:
+                preview_path = preview_file.name
+            if not add_image_watermark(
+                str(photo_path), preview_path, "CloneN", "CloneN",
+                settings=_watermark_menu_data(user_id),
+            ):
+                os.unlink(preview_path)
+                preview_path = None
+        except Exception:
+            logger.debug("[WATERMARK] Preview generation failed", exc_info=True)
+    display_path = Path(preview_path) if preview_path else photo_path
 
-    if message is not None and photo_path and photo_path.is_file():
+    def _remove_preview():
+        if preview_path and os.path.exists(preview_path):
+            try:
+                os.unlink(preview_path)
+            except OSError:
+                pass
+
+    if message is not None and display_path and display_path.is_file():
         if message.photo:
             try:
                 await message.edit_media(
                     media=InputMediaPhoto(
-                        media=FSInputFile(str(photo_path)),
+                        media=FSInputFile(str(display_path)),
                         caption=text,
                     ),
                     reply_markup=keyboard,
                 )
+                _remove_preview()
                 return
             except Exception:
                 logger.debug("[WATERMARK] Could not edit photo menu", exc_info=True)
         try:
             replacement = await message.answer_photo(
-                photo=FSInputFile(str(photo_path)),
+                photo=FSInputFile(str(display_path)),
                 caption=text,
                 reply_markup=keyboard,
             )
             if replacement is not None:
                 await message.delete()
+            _remove_preview()
             return
         except Exception:
             logger.debug("[WATERMARK] Could not send photo menu", exc_info=True)
@@ -670,10 +696,14 @@ async def _edit_watermark_menu(event, user_id):
             replacement = await message.answer(text, reply_markup=keyboard)
             if replacement is not None:
                 await message.delete()
+            _remove_preview()
             return
         except Exception:
             logger.debug("[WATERMARK] Could not replace photo menu", exc_info=True)
     await _safe_edit_event(event, text, keyboard)
+    _remove_preview()
+
+
 
 
 async def _show_otp_prompt(query, pending):
@@ -2342,6 +2372,7 @@ async def _handle_clone_mode_action(event, data: str, automation):
             "angle": "Angle in degrees (0-359)",
             "opacity": "Opacity percentage (0-100)",
             "darkness": "Blackness percentage (0-100)",
+            "font_size": "Font size percentage of the image (1-30)",
         }
         set_pending_input(event.sender_id, f"clone_mode:wm:{field}", {})
         from .utils.keyboards import make_inline_keyboard
@@ -2653,21 +2684,29 @@ async def _handle_text_input(event, pending: dict):
             return
         elif input_type.startswith("clone_mode:wm:"):
             field = input_type.rsplit(":", 1)[-1]
-            try:
-                value = int(text)
-            except ValueError:
-                await event.reply("⚠️ Please send a number.")
-                return
             limits = {
                 "x": (0, 100),
                 "y": (0, 100),
                 "angle": (0, 359),
                 "opacity": (0, 100),
                 "darkness": (0, 100),
+                "font_size": (1, 30),
             }
             if field == "text":
                 _watermark_draft(owner_id)["text"] = text[:128]
                 return
+            if field == "font_size":
+                try:
+                    value = float(text.replace(",", "."))
+                except ValueError:
+                    await event.reply("⚠️ Please send a valid number.")
+                    return
+            else:
+                try:
+                    value = int(text)
+                except ValueError:
+                    await event.reply("⚠️ Please send a number.")
+                    return
             low, high = limits[field]
             if not low <= value <= high:
                 await event.reply(f"⚠️ Value must be between {low} and {high}.")
