@@ -1,6 +1,6 @@
 """Callback and text-input handlers for the aiogram Clone Manager bot."""
 
-__TCM_FILE_HASH__ = "clone_settings__callback_handler00018"
+__TCM_FILE_HASH__ = "clone_settings__callback_handler00019"
 
 
 import asyncio
@@ -2316,8 +2316,13 @@ async def _handle_clone_mode_action(event, data: str, automation):
         return
 
     if action == "wm_cancel":
+        pending = get_pending_input(event.sender_id)
         clear_pending_input(event.sender_id)
-        await _edit_watermark_menu(event, event.sender_id)
+        if pending and pending.get("type", "").startswith("clone_mode:wm:"):
+            await _edit_watermark_menu(event, event.sender_id)
+        else:
+            _watermark_drafts.pop(event.sender_id, None)
+            await _edit_clone_mode_menu(event, automation)
         await event.answer()
         return
 
@@ -2697,7 +2702,14 @@ async def _handle_text_input(event, pending: dict):
                 return
             if field == "font_size":
                 try:
-                    value = float(text.replace(",", "."))
+                    normalized = (
+                        text.replace(",", ".")
+                        .replace("٪", "")
+                        .replace("%", "")
+                        .replace("درصد", "")
+                        .strip()
+                    )
+                    value = float(normalized)
                 except ValueError:
                     await event.reply("⚠️ Please send a valid number.")
                     return
