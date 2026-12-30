@@ -1,6 +1,6 @@
 """Callback and text-input handlers for the aiogram Clone Manager bot."""
 
-__TCM_FILE_HASH__ = "clone_settings__callback_handler00013"
+__TCM_FILE_HASH__ = "clone_settings__callback_handler00016"
 
 
 import asyncio
