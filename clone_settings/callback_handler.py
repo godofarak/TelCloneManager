@@ -1,6 +1,6 @@
 """Callback and text-input handlers for the aiogram Clone Manager bot."""
 
-__TCM_FILE_HASH__ = "clone_settings__callback_handler00019"
+__TCM_FILE_HASH__ = "clone_settings__callback_handler00020"
 
 
 import asyncio
@@ -261,6 +261,14 @@ def _watermark_draft(user_id):
 
 def _watermark_menu_data(user_id):
     return _watermark_drafts.get(user_id) or _watermark_draft(user_id)
+
+
+def _normalize_numeric_text(value):
+    """Normalize Persian/Arabic digits before parsing watermark numbers."""
+    return str(value).translate(str.maketrans(
+        "۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩",
+        "01234567890123456789",
+    ))
 
 
 def get_pending_input(user_id: int) -> dict:
@@ -2703,7 +2711,7 @@ async def _handle_text_input(event, pending: dict):
             if field == "font_size":
                 try:
                     normalized = (
-                        text.replace(",", ".")
+                        _normalize_numeric_text(text).replace(",", ".")
                         .replace("٪", "")
                         .replace("%", "")
                         .replace("درصد", "")
@@ -2715,7 +2723,7 @@ async def _handle_text_input(event, pending: dict):
                     return
             else:
                 try:
-                    value = int(text)
+                    value = int(_normalize_numeric_text(text))
                 except ValueError:
                     await event.reply("⚠️ Please send a number.")
                     return
