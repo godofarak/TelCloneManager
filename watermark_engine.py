@@ -14,7 +14,7 @@ Video watermark output is Telegram-profile-compatible:
   - Max 9.5 seconds
 """
 
-__TCM_FILE_HASH__ = "watermark_engine00003"
+__TCM_FILE_HASH__ = "watermark_engine00005"
 
 
 import os
@@ -122,6 +122,7 @@ def add_image_watermark(
         )
         return False
 
+    text = str(text or "")
     try:
         img = Image.open(input_path).convert("RGB")
         width, height = img.size

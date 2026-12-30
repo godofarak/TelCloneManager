@@ -1,6 +1,6 @@
 """Callback and text-input handlers for the aiogram Clone Manager bot."""
 
-__TCM_FILE_HASH__ = "clone_settings__callback_handler00016"
+__TCM_FILE_HASH__ = "clone_settings__callback_handler00018"
 
 
 import asyncio
@@ -3271,6 +3271,7 @@ async def _refresh_pending_target(pending, automation):
     try:
         normal_photo = None
         clone_photo = None
+        preview_path = None
         if input_type.startswith("normal:"):
             from .menus.normal_mode import normal_photo_path
             normal_photo = normal_photo_path(int(data.get("clone_idx", 1)))
@@ -3289,6 +3290,32 @@ async def _refresh_pending_target(pending, automation):
                 candidate = CLONE_MODE_DIR / photo_name
                 if candidate.is_file():
                     clone_photo = candidate
+                    if input_type.startswith("clone_mode:wm:"):
+                        from watermark_engine import add_image_watermark
+                        settings = _watermark_menu_data(
+                            pending.get("_owner_id", 0)
+                        )
+                        template = str(settings.get("text") or "{NAME}")
+                        preview_text = (
+                            template.replace("{NAME}", "CloneN")
+                            .replace("{name}", "CloneN")
+                            .replace("{N}", "N")
+                            .replace("{n}", "N")
+                        )
+                        with tempfile.NamedTemporaryFile(
+                            prefix="tcm_wm_preview_",
+                            suffix=".jpg",
+                            delete=False,
+                        ) as preview_file:
+                            preview_path = preview_file.name
+                        if add_image_watermark(
+                            str(candidate), preview_path, preview_text,
+                            "CloneN", settings=settings,
+                        ):
+                            clone_photo = Path(preview_path)
+                        else:
+                            os.unlink(preview_path)
+                            preview_path = None
 
         if target.get("inline_message_id"):
             await bot.edit_message_text(
@@ -3335,3 +3362,9 @@ async def _refresh_pending_target(pending, automation):
             )
     except Exception:
         logger.debug("[MENU] Could not refresh target message", exc_info=True)
+    finally:
+        if preview_path and os.path.exists(preview_path):
+            try:
+                os.unlink(preview_path)
+            except OSError:
+                pass
