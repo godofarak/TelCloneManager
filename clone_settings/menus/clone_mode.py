@@ -1,6 +1,6 @@
 """Clone Mode settings menu."""
 
-__TCM_FILE_HASH__ = "clone_settings__menus__clone_mode00006"
+__TCM_FILE_HASH__ = "clone_settings__menus__clone_mode00007"
 
 
 from ..utils.keyboards import make_inline_keyboard
