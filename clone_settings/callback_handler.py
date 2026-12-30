@@ -1,6 +1,6 @@
 """Callback and text-input handlers for the aiogram Clone Manager bot."""
 
-__TCM_FILE_HASH__ = "clone_settings__callback_handler00021"
+__TCM_FILE_HASH__ = "clone_settings__callback_handler00022"
 
 
 import asyncio
@@ -261,10 +261,6 @@ def _watermark_draft(user_id):
 
 def _watermark_menu_data(user_id):
     return _watermark_drafts.get(user_id) or _watermark_draft(user_id)
-
-
-def _normalize_numeric_text(value):
-    return str(value).translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"))
 
 
 def _normalize_numeric_text(value):
@@ -1327,7 +1323,7 @@ def register_callback_handlers(dispatcher):
                     target = pending.get("target") or {}
                     registered = is_phone_used(phone)
                     target_name = pending.get("data", {}).get("target_name")
-                    # EXISTING_MAIN_SESSION_RECOVERY: reuse an authorized Main slot first.
+                                                                                          
                     if (
                         pending["data"].get("session_type") == "main"
                         and registered
@@ -2389,7 +2385,7 @@ async def _handle_clone_mode_action(event, data: str, automation):
             "angle": "Angle in degrees (0-359)",
             "opacity": "Opacity percentage (0-100)",
             "darkness": "Blackness percentage (0-100)",
-            "font_size": "Font size percentage of the image (1-30)",
+            "font_size": "Font size percentage of the image (1-100)",
         }
         set_pending_input(event.sender_id, f"clone_mode:wm:{field}", {})
         from .utils.keyboards import make_inline_keyboard
@@ -2707,7 +2703,7 @@ async def _handle_text_input(event, pending: dict):
                 "angle": (0, 359),
                 "opacity": (0, 100),
                 "darkness": (0, 100),
-                "font_size": (1, 30),
+                "font_size": (1, 100),
             }
             if field == "text":
                 _watermark_draft(owner_id)["text"] = text[:128]
@@ -2715,10 +2711,8 @@ async def _handle_text_input(event, pending: dict):
             if field == "font_size":
                 try:
                     normalized = (
-                        _normalize_numeric_text(text).replace(",", ".")
-                        .replace("٪", "")
+                        text.replace(",", ".")
                         .replace("%", "")
-                        .replace("درصد", "")
                         .strip()
                     )
                     value = float(normalized)
@@ -2727,7 +2721,7 @@ async def _handle_text_input(event, pending: dict):
                     return
             else:
                 try:
-                    value = int(_normalize_numeric_text(text))
+                    value = int(text)
                 except ValueError:
                     await event.reply("⚠️ Please send a number.")
                     return
