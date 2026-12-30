@@ -1,6 +1,6 @@
 """Callback and text-input handlers for the aiogram Clone Manager bot."""
 
-__TCM_FILE_HASH__ = "clone_settings__callback_handler00020"
+__TCM_FILE_HASH__ = "clone_settings__callback_handler00021"
 
 
 import asyncio
@@ -261,6 +261,10 @@ def _watermark_draft(user_id):
 
 def _watermark_menu_data(user_id):
     return _watermark_drafts.get(user_id) or _watermark_draft(user_id)
+
+
+def _normalize_numeric_text(value):
+    return str(value).translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"))
 
 
 def _normalize_numeric_text(value):
@@ -2731,7 +2735,11 @@ async def _handle_text_input(event, pending: dict):
             if not low <= value <= high:
                 await event.reply(f"⚠️ Value must be between {low} and {high}.")
                 return
-            _watermark_draft(owner_id)[field] = value
+            draft = _watermark_draft(owner_id)
+            draft[field] = value
+            pending["_watermark_settings"] = draft.copy()
+            from .normal_mode_store import save_watermark_settings
+            save_watermark_settings(draft)
         elif input_type == "bulk:privacy_target":
             from .actions.privacy_actions import complete_bulk_privacy_target
             await complete_bulk_privacy_target(
@@ -3251,9 +3259,8 @@ async def _refresh_pending_target(pending, automation):
         from .menus.clone_mode import build_clone_mode_menu
         if input_type.startswith("clone_mode:wm:"):
             from .menus.clone_mode import build_watermark_settings_menu
-            text, keyboard = build_watermark_settings_menu(
-                _watermark_menu_data(pending.get("_owner_id", 0))
-            )
+            watermark_settings = pending.get("_watermark_settings") or _watermark_menu_data(pending.get("_owner_id", 0))
+            text, keyboard = build_watermark_settings_menu(watermark_settings)
         else:
             text, keyboard = build_clone_mode_menu(automation)
     elif input_type.startswith("normal:"):
@@ -3289,6 +3296,7 @@ async def _refresh_pending_target(pending, automation):
     if bot is None:
         return
     try:
+        preview_path = None
         normal_photo = None
         clone_photo = None
         preview_path = None
@@ -3312,7 +3320,7 @@ async def _refresh_pending_target(pending, automation):
                     clone_photo = candidate
                     if input_type.startswith("clone_mode:wm:"):
                         from watermark_engine import add_image_watermark
-                        settings = _watermark_menu_data(
+                        settings = pending.get("_watermark_settings") or _watermark_menu_data(
                             pending.get("_owner_id", 0)
                         )
                         template = str(settings.get("text") or "{NAME}")
