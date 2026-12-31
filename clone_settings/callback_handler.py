@@ -1,6 +1,6 @@
 """Callback and text-input handlers for the aiogram Clone Manager bot."""
 
-__TCM_FILE_HASH__ = "clone_settings__callback_handler00025"
+__TCM_FILE_HASH__ = "clone_settings__callback_handler00026"
 
 
 import asyncio
@@ -607,6 +607,10 @@ async def _edit_clone_mode_menu(event, automation):
                 prefix="tcm_clone_preview_", suffix=".jpg", delete=False
             ) as preview_file:
                 preview_path = preview_file.name
+            try:
+                await event.answer("Generating watermark preview...")
+            except Exception:
+                pass
             if add_image_watermark(
                 str(photo_path), preview_path, preview_text,
                 "CloneN", settings=watermark_settings,
@@ -683,6 +687,10 @@ async def _edit_watermark_menu(event, user_id):
                 prefix="tcm_wm_preview_", suffix=".jpg", delete=False
             ) as preview_file:
                 preview_path = preview_file.name
+            try:
+                await event.answer("Generating watermark preview...")
+            except Exception:
+                pass
             if not add_image_watermark(
                 str(photo_path), preview_path, "CloneN", "CloneN",
                 settings=_watermark_menu_data(user_id),
@@ -2411,7 +2419,7 @@ async def _handle_clone_mode_action(event, data: str, automation):
             "angle": "Angle in degrees (0-359)",
             "opacity": "Opacity percentage (0-100)",
             "darkness": "Blackness percentage (0-100)",
-            "font_size": "Font size percentage of the image (1-100)",
+            "size": "Size percentage of the image (1-100)",
         }
         set_pending_input(event.sender_id, f"clone_mode:wm:{field}", {})
         from .utils.keyboards import make_inline_keyboard
@@ -2729,12 +2737,12 @@ async def _handle_text_input(event, pending: dict):
                 "angle": (0, 359),
                 "opacity": (0, 100),
                 "darkness": (0, 100),
-                "font_size": (1, 100),
+                "size": (1, 100),
             }
             if field == "text":
                 _watermark_draft(owner_id)["text"] = text[:128]
                 return
-            if field == "font_size":
+            if field == "size":
                 try:
                     normalized = (
                         text.replace(",", ".")
