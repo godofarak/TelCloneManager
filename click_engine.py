@@ -1,5 +1,5 @@
 
-__TCM_FILE_HASH__ = "click_engine00003"
+__TCM_FILE_HASH__ = "click_engine00005"
 
 import asyncio
 import logging
@@ -58,7 +58,8 @@ def parse_click_sequence(raw: str, chain_delay: Optional[int] = None) -> List[Di
     if not first:
         return []
 
-    delay = DEFAULT_CHAIN_DELAY if chain_delay is None else max(0, int(chain_delay))
+    edit_delay = DEFAULT_CHAIN_DELAY if chain_delay is None else max(0, int(chain_delay))
+    range_delay = 0 if chain_delay is None else max(0, int(chain_delay))
     steps = [{"target": first, "transition": None}]
     index = 1
     while index < len(parts):
@@ -66,10 +67,29 @@ def parse_click_sequence(raw: str, chain_delay: Optional[int] = None) -> List[Di
         target = parts[index + 1].strip() if index + 1 < len(parts) else ""
         if not target:
             return []
+        previous = steps[-1]["target"]
+        if transition == ">>" and parse_coordinate(previous) and parse_coordinate(target):
+            start = parse_coordinate(previous)
+            end = parse_coordinate(target)
+            if start[0] == end[0] or start[1] == end[1]:
+                row_step = 0 if start[0] == end[0] else (1 if end[0] > start[0] else -1)
+                col_step = 0 if start[1] == end[1] else (1 if end[1] > start[1] else -1)
+                row, col = start
+                while (row, col) != end:
+                    row += row_step
+                    col += col_step
+                    steps.append({
+                        "target": f"{chr(ord('A') + row)}{col + 1}",
+                        "transition": "immediate",
+                        "delay": range_delay,
+                        "timeout": DEFAULT_CHAIN_EDIT_TIMEOUT,
+                    })
+                index += 2
+                continue
         steps.append({
             "target": target,
             "transition": "edit" if transition == "/>" else "immediate",
-            "delay": delay,
+            "delay": edit_delay if transition == "/>" else 0,
             "timeout": DEFAULT_CHAIN_EDIT_TIMEOUT,
         })
         index += 2
@@ -446,8 +466,8 @@ async def _handle_single_step_click(
     result = {"success": False, "clicked_id": None}
 
     async def _try_message_once(message):
-        # Message, edit, and polling handlers can observe one button together.
-        # Serialize attempts and stop after the first successful click.
+                                                                              
+                                                                       
         async with click_lock:
             if found_event.is_set():
                 return (False, None)
