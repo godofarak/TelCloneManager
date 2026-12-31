@@ -1,6 +1,6 @@
 """Callback and text-input handlers for the aiogram Clone Manager bot."""
 
-__TCM_FILE_HASH__ = "clone_settings__callback_handler00024"
+__TCM_FILE_HASH__ = "clone_settings__callback_handler00025"
 
 
 import asyncio
@@ -664,6 +664,80 @@ async def _edit_clone_mode_menu(event, automation):
                 os.unlink(preview_path)
             except OSError:
                 pass
+
+
+async def _edit_watermark_menu(event, user_id):
+    from .menus.clone_mode import build_watermark_settings_menu
+    from .normal_mode_store import CLONE_MODE_DIR, load_settings
+    from watermark_engine import add_image_watermark
+
+    text, keyboard = build_watermark_settings_menu(_watermark_menu_data(user_id))
+    query = getattr(event, "_query", None)
+    message = getattr(query, "message", None) if query else None
+    photo_name = load_settings()["clone"].get("photo", "")
+    photo_path = CLONE_MODE_DIR / photo_name if photo_name else None
+    preview_path = None
+    if photo_path and photo_path.is_file():
+        try:
+            with tempfile.NamedTemporaryFile(
+                prefix="tcm_wm_preview_", suffix=".jpg", delete=False
+            ) as preview_file:
+                preview_path = preview_file.name
+            if not add_image_watermark(
+                str(photo_path), preview_path, "CloneN", "CloneN",
+                settings=_watermark_menu_data(user_id),
+            ):
+                os.unlink(preview_path)
+                preview_path = None
+        except Exception:
+            logger.debug("[WATERMARK] Preview generation failed", exc_info=True)
+    display_path = Path(preview_path) if preview_path else photo_path
+
+    def _remove_preview():
+        if preview_path and os.path.exists(preview_path):
+            try:
+                os.unlink(preview_path)
+            except OSError:
+                pass
+
+    if message is not None and display_path and display_path.is_file():
+        if message.photo:
+            try:
+                await message.edit_media(
+                    media=InputMediaPhoto(
+                        media=FSInputFile(str(display_path)),
+                        caption=text,
+                    ),
+                    reply_markup=keyboard,
+                )
+                _remove_preview()
+                return
+            except Exception:
+                logger.debug("[WATERMARK] Could not edit photo menu", exc_info=True)
+        try:
+            replacement = await message.answer_photo(
+                photo=FSInputFile(str(display_path)),
+                caption=text,
+                reply_markup=keyboard,
+            )
+            if replacement is not None:
+                await message.delete()
+            _remove_preview()
+            return
+        except Exception:
+            logger.debug("[WATERMARK] Could not send photo menu", exc_info=True)
+
+    if message is not None and message.photo:
+        try:
+            replacement = await message.answer(text, reply_markup=keyboard)
+            if replacement is not None:
+                await message.delete()
+            _remove_preview()
+            return
+        except Exception:
+            logger.debug("[WATERMARK] Could not replace photo menu", exc_info=True)
+    await _safe_edit_event(event, text, keyboard)
+    _remove_preview()
 
 
 async def _show_otp_prompt(query, pending):
