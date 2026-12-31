@@ -1,3 +1,5 @@
+__TCM_FILE_HASH__ = "clone_settings__actions__report_actions00001"
+
 import re
 from telethon import functions, types
 from ..utils.keyboards import make_inline_keyboard
