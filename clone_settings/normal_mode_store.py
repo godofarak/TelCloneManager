@@ -1,6 +1,6 @@
 """Persistent profile settings for Clone Mod and Normal Mode."""
 
-__TCM_FILE_HASH__ = "clone_settings__normal_mode_store00005"
+__TCM_FILE_HASH__ = "clone_settings__normal_mode_store00006"
 
 
 import json
@@ -27,7 +27,7 @@ def _default_watermark_settings():
         "angle": 0,
         "opacity": 55,
         "darkness": 100,
-        "size": 72,
+        "size": 40,
         "orientation": "horizontal",
         "background": "full",
     }

@@ -1,6 +1,6 @@
 """Clone Mode settings menu."""
 
-__TCM_FILE_HASH__ = "clone_settings__menus__clone_mode00009"
+__TCM_FILE_HASH__ = "clone_settings__menus__clone_mode00010"
 
 
 from ..utils.keyboards import make_inline_keyboard
@@ -55,7 +55,7 @@ def build_watermark_settings_menu(settings=None):
     opacity = settings.get("opacity", 55)
     darkness = settings.get("darkness", 100)
     try:
-        size = float(settings.get("size", 72))
+        size = float(settings.get("size", 40))
     except (TypeError, ValueError):
         size = 7.5
     orientation = settings.get("orientation", "horizontal")
