@@ -2,7 +2,7 @@
 Main menu for Clone Manager bot.
 """
 
-__TCM_FILE_HASH__ = "clone_settings__menus__main_menu00005"
+__TCM_FILE_HASH__ = "clone_settings__menus__main_menu00006"
 
 
 import os
@@ -30,6 +30,7 @@ def build_action_menu():
     text = "Action 🎬\n\nChoose an action:"
     buttons = [
         [("Join🔺/🔻Left", "menu:all")],
+        [("Report 🧾", "action:report:open")],
         [("Main Menu〽️", "menu:main")],
     ]
     return text, make_inline_keyboard(buttons)
