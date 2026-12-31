@@ -1,6 +1,6 @@
 """Callback and text-input handlers for the aiogram Clone Manager bot."""
 
-__TCM_FILE_HASH__ = "clone_settings__callback_handler00027"
+__TCM_FILE_HASH__ = "clone_settings__callback_handler00028"
 
 
 import asyncio
@@ -3075,6 +3075,15 @@ async def _handle_profile_apply_action(event, data: str, automation):
             from .menus.clone_mode import build_clone_mode_menu
             menu_text, menu_keyboard = build_clone_mode_menu(automation)
         await status.edit(menu_text, buttons=menu_keyboard)
+        if mode == "clone" and getattr(status, "_message", None) is not None:
+            from types import SimpleNamespace
+            preview_event = SimpleNamespace(
+                _query=SimpleNamespace(message=status._message),
+            )
+            async def _answer(*args, **kwargs):
+                return None
+            preview_event.answer = _answer
+            await _edit_clone_mode_menu(preview_event, automation)
         await event.answer(
             f"Applied: {results['success']} | Skipped: {results['skipped']} | "
             f"Failed: {results['failed']}"
