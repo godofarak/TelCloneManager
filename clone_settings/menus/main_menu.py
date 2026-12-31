@@ -2,7 +2,7 @@
 Main menu for Clone Manager bot.
 """
 
-__TCM_FILE_HASH__ = "clone_settings__menus__main_menu00005"
+__TCM_FILE_HASH__ = "clone_settings__menus__main_menu00006"
 
 
 import os
@@ -24,15 +24,6 @@ def _clone_session_count() -> int:
         )
     except (FileNotFoundError, OSError):
         return 0
-
-
-def build_action_menu():
-    text = "Action 🎬\n\nChoose an action:"
-    buttons = [
-        [("Join🔺/🔻Left", "menu:all")],
-        [("Main Menu〽️", "menu:main")],
-    ]
-    return text, make_inline_keyboard(buttons)
 
 
 def build_main_menu(automation, user_id=None):
@@ -81,7 +72,7 @@ def build_main_menu(automation, user_id=None):
             ("Clone Mod 👥", "menu:clone_mode"),
             ("Normal Mod 👤", "menu:normal_main"),
         ],
-        [("Action 🎬", "menu:action")],
+        [("Join🔺/🔻Left", "menu:all")],
         [("🔧Session Settings⚙", "menu:session_settings")],
     ]
 
