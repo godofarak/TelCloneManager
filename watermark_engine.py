@@ -14,12 +14,14 @@ Video watermark output is Telegram-profile-compatible:
   - Max 9.5 seconds
 """
 
-__TCM_FILE_HASH__ = "watermark_engine00011"
+__TCM_FILE_HASH__ = "watermark_engine00012"
 
 
 import os
 import subprocess
 import logging
+import hashlib
+import json
 from typing import Optional
 
 logger = logging.getLogger("TG-Auto")
@@ -55,8 +57,17 @@ def _get_font(size: int):
             return ImageFont.truetype(path, size)
         except (OSError, IOError):
             continue
-
-    return ImageFont.load_default()
+    try:
+        import PIL
+        package_font = os.path.join(
+            os.path.dirname(PIL.__file__), "fonts", "DejaVuSans-Bold.ttf"
+        )
+        return ImageFont.truetype(package_font, size)
+    except (OSError, IOError, ImportError):
+        try:
+            return ImageFont.load_default(size=size)
+        except TypeError:
+            return ImageFont.load_default()
 
 
 def _find_font_file() -> Optional[str]:
@@ -104,6 +115,7 @@ def add_image_watermark(
     text: str,
     session_name: str = "Unknown",
     settings: Optional[dict] = None,
+    size: Optional[int] = None,
 ) -> bool:
     """
     Add text watermark to an image.
@@ -129,7 +141,9 @@ def add_image_watermark(
         img = img.resize((640, 640), resampling.LANCZOS)
         width, height = img.size
 
-        settings = settings or {}
+        settings = dict(settings or {})
+        if size is not None:
+            settings["size"] = size
         x_percent = max(0, min(100, int(settings.get("x", 50))))
         y_percent = max(0, min(100, int(settings.get("y", 25))))
         user_angle = int(settings.get("angle", 0)) % 360
@@ -423,7 +437,9 @@ def watermark_file(
     base_name = os.path.splitext(os.path.basename(input_path))[0]
 
     if ext in {".jpg", ".jpeg", ".png", ".webp"}:
-        output_path = os.path.join(base_dir, f"{base_name}_wm.jpg")
+        settings_key = json.dumps(settings or {}, sort_keys=True, separators=(",", ":"))
+        settings_hash = hashlib.sha256(settings_key.encode("utf-8")).hexdigest()[:12]
+        output_path = os.path.join(base_dir, f"{base_name}_wm_{settings_hash}.jpg")
         if add_image_watermark(
             input_path, output_path, text, session_name, settings=settings
         ):
