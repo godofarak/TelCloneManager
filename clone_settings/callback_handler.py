@@ -1,6 +1,6 @@
 """Callback and text-input handlers for the aiogram Clone Manager bot."""
 
-__TCM_FILE_HASH__ = "clone_settings__callback_handler00026"
+__TCM_FILE_HASH__ = "clone_settings__callback_handler00027"
 
 
 import asyncio
@@ -2419,7 +2419,7 @@ async def _handle_clone_mode_action(event, data: str, automation):
             "angle": "Angle in degrees (0-359)",
             "opacity": "Opacity percentage (0-100)",
             "darkness": "Blackness percentage (0-100)",
-            "size": "Size percentage of the image (1-100)",
+            "size": "Size in pixels (1-1000)",
         }
         set_pending_input(event.sender_id, f"clone_mode:wm:{field}", {})
         from .utils.keyboards import make_inline_keyboard
@@ -2737,21 +2737,17 @@ async def _handle_text_input(event, pending: dict):
                 "angle": (0, 359),
                 "opacity": (0, 100),
                 "darkness": (0, 100),
-                "size": (1, 100),
+                "size": (1, 1000),
             }
             if field == "text":
                 _watermark_draft(owner_id)["text"] = text[:128]
                 return
             if field == "size":
                 try:
-                    normalized = (
-                        text.replace(",", ".")
-                        .replace("%", "")
-                        .strip()
-                    )
-                    value = float(normalized)
+                    normalized = text.lower().replace("px", "").strip()
+                    value = int(normalized)
                 except ValueError:
-                    await event.reply("⚠️ Please send a valid number.")
+                    await event.reply("Please send a valid pixel size.")
                     return
             else:
                 try:
