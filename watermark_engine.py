@@ -14,7 +14,7 @@ Video watermark output is Telegram-profile-compatible:
   - Max 9.5 seconds
 """
 
-__TCM_FILE_HASH__ = "watermark_engine00007"
+__TCM_FILE_HASH__ = "watermark_engine00008"
 
 
 import os
@@ -152,18 +152,6 @@ def add_image_watermark(
         except AttributeError:
             text_width, text_height = draw.textsize(text, font=font)
 
-        max_width = width * 0.9
-        while text_width > max_width and current_size > 10:
-            current_size = max(10, int(current_size * 0.9))
-            font = _get_font(current_size)
-            try:
-                bbox = draw.textbbox((0, 0), text, font=font)
-                text_width = bbox[2] - bbox[0]
-                text_height = bbox[3] - bbox[1]
-            except AttributeError:
-                text_width, text_height = draw.textsize(text, font=font)
-
-        
         padding = max(4, int(min(width, height) * 0.008))
         outline_width = max(1, int(min(width, height) * 0.006))
         box_alpha = int(255 * opacity / 100)
