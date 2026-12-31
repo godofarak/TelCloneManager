@@ -1,6 +1,6 @@
 """Callback and text-input handlers for the aiogram Clone Manager bot."""
 
-__TCM_FILE_HASH__ = "clone_settings__callback_handler00028"
+__TCM_FILE_HASH__ = "clone_settings__callback_handler00029"
 
 
 import asyncio
@@ -1732,6 +1732,13 @@ async def _route_callback(event, data: str, automation) -> bool:
         or data.startswith("session:health:")
     ):
         await _handle_session_callback(event._query, data, automation)
+        return True
+
+    if data == "menu:action":
+        from .menus.main_menu import build_action_menu
+        text, keyboard = build_action_menu()
+        await _show_text_menu(event, text, keyboard)
+        await event.answer()
         return True
 
     if data == "menu:main":
