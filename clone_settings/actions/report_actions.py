@@ -81,7 +81,8 @@ async def handle_callback(event, data, automation):
     if index < 0 or index >= len(options):
         await event.answer("Invalid report option.", alert=True)
         return True
-    result = await _request(state, options[index].option)
+    state["option"] = options[index].option
+    result = await _request(state, state["option"])
     if isinstance(result, types.ReportResultChooseOption):
         from clone_settings.callback_handler import set_pending_input
         set_pending_input(user_id, "report:select", {})
