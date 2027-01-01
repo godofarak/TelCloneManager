@@ -10,7 +10,7 @@ Media types:
 All files stored in ./media/ directory with a JSON registry.
 """
 
-__TCM_FILE_HASH__ = "media_manager00002"
+__TCM_FILE_HASH__ = "media_manager00003"
 
 
 import os
@@ -18,9 +18,13 @@ import json
 import asyncio
 import subprocess
 import logging
+import math
+import sys
+from array import array
+from functools import lru_cache
 from typing import Dict, List, Optional
 
-from telethon import TelegramClient
+from telethon import TelegramClient, types, utils
 
 logger = logging.getLogger("TG-Auto")
 
@@ -78,6 +82,69 @@ def _save_registry(registry: Dict):
             json.dump(registry, f, indent=2, ensure_ascii=False)
     except Exception as e:
         logger.error(f"[MEDIA] Registry save failed: {e}")
+
+
+@lru_cache(maxsize=128)
+def _voice_note_attribute(file_path: str, modified_ns: int):
+    """Build a Telegram voice attribute with an amplitude-based waveform."""
+    del modified_ns
+    try:
+        result = subprocess.run(
+            [
+                "ffmpeg", "-nostdin", "-v", "error", "-i", file_path,
+                "-ac", "1", "-ar", "8000", "-f", "s16le", "pipe:1",
+            ],
+            capture_output=True,
+            timeout=90,
+            check=True,
+        )
+        samples = array("h")
+        samples.frombytes(result.stdout[:len(result.stdout) & ~1])
+        if sys.byteorder != "little":
+            samples.byteswap()
+        if not samples:
+            return None
+
+        bar_count = 100
+        rms_values = []
+        sample_count = len(samples)
+        for index in range(bar_count):
+            start = index * sample_count // bar_count
+            end = max(start + 1, (index + 1) * sample_count // bar_count)
+            segment = samples[start:min(end, sample_count)]
+            if not segment:
+                rms_values.append(0.0)
+                continue
+            power = sum(value * value for value in segment) / len(segment)
+            rms_values.append(math.sqrt(power))
+
+        peak = max(rms_values)
+        if peak <= 0:
+            levels = bytes(bar_count)
+        else:
+            levels = bytes(
+                0 if value < peak * 0.025
+                else min(31, round(31 * math.sqrt(value / peak)))
+                for value in rms_values
+            )
+
+        duration = max(1, round(sample_count / 8000))
+        return types.DocumentAttributeAudio(
+            duration=duration,
+            voice=True,
+            waveform=utils.encode_waveform(levels),
+        )
+    except Exception as e:
+        logger.debug("[MEDIA] Voice waveform generation failed: %s", e)
+        return None
+
+
+def _get_voice_note_attribute(file_path: str):
+    try:
+        modified_ns = os.stat(file_path).st_mtime_ns
+    except OSError:
+        return None
+    return _voice_note_attribute(os.path.abspath(file_path), modified_ns)
 
 
 
@@ -325,7 +392,9 @@ async def send_media(
 
     try:
         if media_type == "vom":
-            
+            voice_attribute = _get_voice_note_attribute(file_path)
+            if voice_attribute is not None:
+                kwargs["attributes"] = [voice_attribute]
             await client.send_file(
                 entity,
                 file_path,
