@@ -1,5 +1,5 @@
 
-__TCM_FILE_HASH__ = "click_engine00005"
+__TCM_FILE_HASH__ = "click_engine00006"
 
 import asyncio
 import logging
@@ -17,7 +17,7 @@ logger = logging.getLogger("TG-Auto")
 COORD_PATTERN = re.compile(r'^([A-Za-z])(\d+)$')
 
 
-MAX_ROW_INDEX = 25  
+MAX_ROW_INDEX = 25
 MAX_COL_INDEX = 99
 
 
@@ -213,7 +213,7 @@ def find_matching_button(
             result = find_button_by_coordinate(message, row_idx, col_idx)
             if result:
                 r_idx, c_idx, button, coord_str = result
-                
+
                 if (priority_idx > best_priority_idx
                         or (priority_idx == best_priority_idx
                             and 100 > best_match_type)):
@@ -427,7 +427,7 @@ async def _handle_single_step_click(
         f"(timeout: {timeout}s)"
     )
 
-    
+
     try:
         messages = await client.get_messages(chat_id, limit=5)
         for msg in messages:
@@ -460,15 +460,14 @@ async def _handle_single_step_click(
             f"[CLICK] [{session_name}] Existing message check failed: {e}"
         )
 
-    
+
     found_event = asyncio.Event()
     click_lock = asyncio.Lock()
     result = {"success": False, "clicked_id": None}
 
     async def _try_message_once(message):
-        # NewMessage, MessageEdited, and polling can all observe the same
-        # button at nearly the same time. Serialize attempts and stop after
-        # the first successful click so one response cannot trigger repeats.
+
+
         async with click_lock:
             if found_event.is_set():
                 return (False, None)
@@ -625,10 +624,8 @@ async def handle_button_click(
             else:
                 transition = step.get("transition")
                 if i > 0:
-                    # An explicit /N is the pacing interval for every step,
-                    # including immediate (>>) transitions and expanded
-                    # coordinate ranges. Without /N, preserve each operator's
-                    # normal delay behavior.
+                    # An explicit /N paces every subsequent click, including
+                    # immediate transitions and expanded coordinate ranges.
                     wait_before_watch = (
                         max(0, int(chain_delay))
                         if chain_delay is not None
@@ -678,7 +675,7 @@ async def handle_button_click(
             total_success = False
             break
 
-        
+
         if clicked_id is not None:
             current_after_msg_id = clicked_id
 

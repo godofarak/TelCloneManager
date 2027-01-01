@@ -1,6 +1,6 @@
 """Callback and text-input handlers for the aiogram Clone Manager bot."""
 
-__TCM_FILE_HASH__ = "clone_settings__callback_handler00020"
+__TCM_FILE_HASH__ = "clone_settings__callback_handler00030"
 
 
 import asyncio
@@ -207,18 +207,7 @@ async def _show_session_settings(event, automation, page=1):
         page=page,
     )
     await _show_text_menu(event, text, keyboard)
-
-
-async def _show_clone_session_list(event, page=1):
-    from .menus.session_settings import build_clone_session_list
-    text, keyboard = build_clone_session_list(page)
-    await _show_text_menu(event, text, keyboard)
-
-
-async def _show_session_repair_confirmation(event):
-    from .menus.session_settings import build_repair_confirmation
-    text, keyboard = build_repair_confirmation()
-    await _show_text_menu(event, text, keyboard)
+    set_pending_input(event.sender_id, "session:toggle_number", {"page": page})
 
 
 async def _run_session_repair(event, automation):
@@ -273,13 +262,6 @@ def _watermark_draft(user_id):
 def _watermark_menu_data(user_id):
     return _watermark_drafts.get(user_id) or _watermark_draft(user_id)
 
-
-def _normalize_numeric_text(value):
-    """Normalize Persian/Arabic digits before parsing watermark numbers."""
-    return str(value).translate(str.maketrans(
-        "۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩",
-        "01234567890123456789",
-    ))
 
 
 def get_pending_input(user_id: int) -> dict:
@@ -510,9 +492,9 @@ async def _edit_normal_menu(event, automation, clone_idx, inline=False):
 
     if not photo_path and message is not None and message.photo:
         try:
-            
-            
-            
+
+
+
             replacement = await message.answer(
                 text,
                 reply_markup=keyboard,
@@ -524,8 +506,8 @@ async def _edit_normal_menu(event, automation, clone_idx, inline=False):
             logger.debug("[NORMAL] Could not replace photo with text", exc_info=True)
 
     if photo_path and query and query.inline_message_id:
-        
-        
+
+
         logger.debug("[NORMAL] Keeping inline Normal menu as text")
 
     await event.edit(text, buttons=keyboard)
@@ -597,56 +579,95 @@ async def _edit_template_menu(event, automation, template_name, clone_idx):
 
 
 async def _edit_clone_mode_menu(event, automation):
-    """Render Clone Mode with its raw, non-watermarked source photo in PV."""
     from .menus.clone_mode import build_clone_mode_menu
-    from .normal_mode_store import CLONE_MODE_DIR, load_settings
+    from .normal_mode_store import CLONE_MODE_DIR, load_settings, load_watermark_settings
 
+    settings = load_settings()
     text, keyboard = build_clone_mode_menu(automation)
-    photo_name = load_settings()["clone"].get("photo", "")
+    clone_settings = settings["clone"]
+    photo_name = clone_settings.get("photo", "")
     photo_path = CLONE_MODE_DIR / photo_name if photo_name else None
+    display_path = photo_path
+    preview_path = None
+    if (
+        photo_path and photo_path.is_file()
+        and clone_settings.get("watermark", False)
+    ):
+        try:
+            from watermark_engine import add_image_watermark
+            watermark_settings = load_watermark_settings()
+            template = str(watermark_settings.get("text") or "{NAME}")
+            preview_text = (
+                template.replace("{NAME}", "CloneN")
+                .replace("{name}", "CloneN")
+                .replace("{N}", "N")
+                .replace("{n}", "N")
+            )
+            with tempfile.NamedTemporaryFile(
+                prefix="tcm_clone_preview_", suffix=".jpg", delete=False
+            ) as preview_file:
+                preview_path = preview_file.name
+            try:
+                await event.answer("Generating watermark preview...")
+            except Exception:
+                pass
+            if add_image_watermark(
+                str(photo_path), preview_path, preview_text,
+                "CloneN", settings=watermark_settings,
+            ):
+                display_path = Path(preview_path)
+            else:
+                os.unlink(preview_path)
+                preview_path = None
+        except Exception:
+            logger.debug("[CLONE] Watermark preview failed", exc_info=True)
     query = getattr(event, "_query", None)
     message = getattr(query, "message", None) if query else None
-
-    if photo_path and photo_path.is_file() and message is not None:
-        if message.photo:
-            try:
-                await message.edit_media(
-                    media=InputMediaPhoto(
-                        media=FSInputFile(str(photo_path)),
+    try:
+        if display_path and display_path.is_file() and message is not None:
+            if message.photo:
+                try:
+                    await message.edit_media(
+                        media=InputMediaPhoto(
+                            media=FSInputFile(str(display_path)),
+                            caption=text,
+                        ),
+                        reply_markup=keyboard,
+                    )
+                    return
+                except Exception:
+                    logger.debug("[CLONE] Could not edit photo menu", exc_info=True)
+            else:
+                try:
+                    replacement = await message.answer_photo(
+                        photo=FSInputFile(str(display_path)),
                         caption=text,
-                    ),
-                    reply_markup=keyboard,
-                )
-                return
-            except Exception:
-                logger.debug("[CLONE] Could not edit photo menu", exc_info=True)
-        else:
+                        reply_markup=keyboard,
+                    )
+                    if replacement is not None:
+                        await message.delete()
+                    return
+                except Exception:
+                    logger.debug("[CLONE] Could not send photo menu", exc_info=True)
+        if not display_path or not display_path.is_file():
+            if message is not None and message.photo:
+                try:
+                    replacement = await message.answer(
+                        text,
+                        reply_markup=keyboard,
+                    )
+                    if replacement is not None:
+                        await message.delete()
+                    return
+                except Exception:
+                    logger.debug("[CLONE] Could not replace photo menu", exc_info=True)
+        await _safe_edit_event(event, text, keyboard)
+    finally:
+        if preview_path and os.path.exists(preview_path):
             try:
-                replacement = await message.answer_photo(
-                    photo=FSInputFile(str(photo_path)),
-                    caption=text,
-                    reply_markup=keyboard,
-                )
-                if replacement is not None:
-                    await message.delete()
-                return
-            except Exception:
-                logger.debug("[CLONE] Could not send photo menu", exc_info=True)
-
-    if not photo_path or not photo_path.is_file():
-        if message is not None and message.photo:
-            try:
-                replacement = await message.answer(
-                    text,
-                    reply_markup=keyboard,
-                )
-                if replacement is not None:
-                    await message.delete()
-                return
-            except Exception:
-                logger.debug("[CLONE] Could not replace photo menu", exc_info=True)
-
-    await _safe_edit_event(event, text, keyboard)
+                os.unlink(preview_path)
+            except OSError:
+                pass
 
 
 async def _edit_watermark_menu(event, user_id):
@@ -666,6 +687,10 @@ async def _edit_watermark_menu(event, user_id):
                 prefix="tcm_wm_preview_", suffix=".jpg", delete=False
             ) as preview_file:
                 preview_path = preview_file.name
+            try:
+                await event.answer("Generating watermark preview...")
+            except Exception:
+                pass
             if not add_image_watermark(
                 str(photo_path), preview_path, "CloneN", "CloneN",
                 settings=_watermark_menu_data(user_id),
@@ -1058,11 +1083,8 @@ class _MessageAdapter:
             await self._message.answer(text, **_message_kwargs(kwargs))
         )
 
-    async def edit(self, text: str, buttons=None, parse_mode=None):
-        kwargs = {"reply_markup": buttons}
-        if parse_mode is not None:
-            kwargs["parse_mode"] = parse_mode
-        return await self._message.edit_text(text, **kwargs)
+    async def edit(self, text: str, buttons=None):
+        return await self._message.edit_text(text, reply_markup=buttons)
 
     async def answer(self, text: Optional[str] = None, alert: bool = False):
         if self.silent:
@@ -1092,34 +1114,27 @@ class _CallbackAdapter:
     async def answer(self, text: Optional[str] = None, alert: bool = False):
         await self._query.answer(text=text, show_alert=alert)
 
-    async def edit(self, text: str, buttons=None, parse_mode=None):
+    async def edit(self, text: str, buttons=None):
         if self._query.message is not None:
-            kwargs = {"reply_markup": buttons}
-            if parse_mode is not None:
-                kwargs["parse_mode"] = parse_mode
             if self._query.message.photo:
                 return await self._query.message.edit_caption(
                     caption=text,
-                    **kwargs,
+                    reply_markup=buttons,
                 )
             return await self._query.message.edit_text(
                 text,
-                **kwargs,
+                reply_markup=buttons,
             )
         if self._query.inline_message_id:
-            kwargs = {}
-            if parse_mode is not None:
-                kwargs["parse_mode"] = parse_mode
             return await self._query.bot.edit_message_text(
                 inline_message_id=self._query.inline_message_id,
                 text=text,
-                **kwargs,
                 reply_markup=buttons,
             )
         return None
 
     async def delete(self):
-        
+
         if self._query.message is not None:
             return await self._query.message.delete()
         return None
@@ -1159,9 +1174,9 @@ def register_callback_handlers(dispatcher):
                 or data.startswith("action:template:")
             )
             if not is_admin(user_id) and not (normal_access and normal_callback):
-                
-                
-                
+
+
+
                 await query.answer()
                 return
 
@@ -1206,10 +1221,10 @@ def register_callback_handlers(dispatcher):
             else:
                 _callback_target = None
 
-            
-            
-            
-            
+
+
+
+
             handled = await _route_callback(
                 _CallbackAdapter(query),
                 data,
@@ -1257,10 +1272,10 @@ def register_callback_handlers(dispatcher):
             if pending is not None:
                 if _profile_apply_is_active():
                     return
-                
-                
-                
-                
+
+
+
+
                 pending["_owner_id"] = owner_id
                 if (message.text or "").strip().lower() in (
                     "cancel",
@@ -1342,7 +1357,7 @@ def register_callback_handlers(dispatcher):
                     target = pending.get("target") or {}
                     registered = is_phone_used(phone)
                     target_name = pending.get("data", {}).get("target_name")
-                    # EXISTING_MAIN_SESSION_RECOVERY: reuse an authorized Main slot first.
+
                     if (
                         pending["data"].get("session_type") == "main"
                         and registered
@@ -1667,11 +1682,10 @@ async def _route_callback(event, data: str, automation) -> bool:
                 "Normal Mode menu access is currently delegated.\n\n"
                 "Revoke access from this user first:\n"
                 f"Name: {name}\n"
-                f"Chat ID: <code>{delegated['user_id']}</code>",
+                f"Chat ID: {delegated['user_id']}",
                 buttons=make_inline_keyboard([
                     [("Main Menu〽️", "menu:main")],
                 ]),
-                parse_mode="HTML",
             )
             await event.answer()
             return True
@@ -1730,40 +1744,14 @@ async def _route_callback(event, data: str, automation) -> bool:
         await event.answer()
         return True
 
-    if data == "menu:session_settings":
-        await _show_session_settings(event, automation)
-        await event.answer()
-        return True
-
-    if data.startswith("session:list:"):
+    if data == "menu:session_settings" or data.startswith("session:list:"):
         page = 1
-        try:
-            page = int(data.split(":")[2])
-        except (IndexError, ValueError):
-            page = 1
-        await _show_clone_session_list(event, page)
-        await event.answer()
-        return True
-
-    if data.startswith("session:toggle_prompt:"):
-        from session_manager import list_session_slots
-        from .menus.session_settings import build_session_confirmation
-        parts = data.split(":")
-        try:
-            number = int(parts[2])
-            page = int(parts[3]) if len(parts) > 3 else 1
-        except (IndexError, ValueError):
-            await event.answer("Invalid clone number.", alert=True)
-            return True
-        slot = next(
-            (item for item in list_session_slots() if item["number"] == number),
-            None,
-        )
-        if slot is None:
-            await event.answer("Clone session not found.", alert=True)
-            return True
-        text, keyboard = build_session_confirmation(number, slot["active"], page)
-        await _show_text_menu(event, text, keyboard)
+        if data.startswith("session:list:"):
+            try:
+                page = int(data.split(":")[2])
+            except (IndexError, ValueError):
+                page = 1
+        await _show_session_settings(event, automation, page)
         await event.answer()
         return True
 
@@ -1772,8 +1760,8 @@ async def _route_callback(event, data: str, automation) -> bool:
         return True
 
     if data == "session:activate_prompt":
-        await _show_clone_session_list(event, 1)
-        await event.answer()
+        await _show_session_settings(event, automation)
+        await event.answer("Reply with the clone number.", alert=True)
         return True
 
     if data == "session:activation_status":
@@ -1792,7 +1780,6 @@ async def _route_callback(event, data: str, automation) -> bool:
         parts = data.split(":")
         try:
             number = int(parts[2])
-            page = int(parts[4]) if len(parts) > 4 else 1
         except (IndexError, ValueError):
             await event.answer("Invalid clone number.", alert=True)
             return True
@@ -1803,7 +1790,7 @@ async def _route_callback(event, data: str, automation) -> bool:
                 rename_clone_slot(number, enabled=False)
                 if hasattr(automation, "request_reload"):
                     automation.request_reload()
-                await _show_clone_session_list(event, page)
+                await _show_session_settings(event, automation)
                 await event.answer("Session disabled.")
             except Exception as exc:
                 await event.answer(f"Could not disable session: {exc}", alert=True)
@@ -1814,7 +1801,7 @@ async def _route_callback(event, data: str, automation) -> bool:
                 rename_clone_slot(number, enabled=True, target_number=number)
                 if hasattr(automation, "request_reload"):
                     automation.request_reload()
-                await _show_clone_session_list(event, page)
+                await _show_session_settings(event, automation)
                 await event.answer("Session enabled.")
             except Exception as exc:
                 await event.answer(f"Could not enable session: {exc}", alert=True)
@@ -1849,17 +1836,6 @@ async def _route_callback(event, data: str, automation) -> bool:
         return True
 
     if data == "session:repair":
-        clear_pending_input(event.sender_id)
-        await _show_session_repair_confirmation(event)
-        await event.answer()
-        return True
-
-    if data == "session:repair:cancel":
-        await _show_session_settings(event, automation)
-        await event.answer()
-        return True
-
-    if data == "session:repair:confirm":
         clear_pending_input(event.sender_id)
         try:
             await _run_session_repair(event, automation)
@@ -1905,9 +1881,9 @@ async def _route_callback(event, data: str, automation) -> bool:
         try:
             await event.edit(text, buttons=keyboard)
         except Exception as exc:
-            
-            
-            
+
+
+
             if "message is not modified" not in str(exc).lower():
                 raise
         await event.answer("🔄 Refreshed" if data == "status:refresh" else None)
@@ -2443,7 +2419,7 @@ async def _handle_clone_mode_action(event, data: str, automation):
             "angle": "Angle in degrees (0-359)",
             "opacity": "Opacity percentage (0-100)",
             "darkness": "Blackness percentage (0-100)",
-            "font_size": "Font size percentage of the image (1-30)",
+            "size": "Size in pixels (1-1000)",
         }
         set_pending_input(event.sender_id, f"clone_mode:wm:{field}", {})
         from .utils.keyboards import make_inline_keyboard
@@ -2533,7 +2509,7 @@ async def _show_profile_apply_selector(event, automation, mode, clone_idx):
         },
     )
     pending = get_pending_input(owner_id)
-    
+
     pending["target"] = {}
     total = len(getattr(automation, "clone_clients", []))
     keyboard = _profile_apply_keyboard(mode, clone_idx, total)
@@ -2706,8 +2682,8 @@ async def _handle_text_input(event, pending: dict):
                 clear_clone_mode_overrides,
                 save_clone_mode_field,
             )
-            
-            
+
+
             clear_clone_mode_overrides("first_name")
             save_clone_mode_field("first_name", text[:64])
             await event.reply("✅ Clone Mode name saved. Press Apply⚙ to apply it.")
@@ -2761,29 +2737,21 @@ async def _handle_text_input(event, pending: dict):
                 "angle": (0, 359),
                 "opacity": (0, 100),
                 "darkness": (0, 100),
-                "font_size": (1, 30),
+                "size": (1, 1000),
             }
             if field == "text":
-                draft = _watermark_draft(owner_id)
-                draft["text"] = text[:128]
-                pending["_watermark_settings"] = draft.copy()
+                _watermark_draft(owner_id)["text"] = text[:128]
                 return
-            if field == "font_size":
+            if field == "size":
                 try:
-                    normalized = (
-                        _normalize_numeric_text(text).replace(",", ".")
-                        .replace("٪", "")
-                        .replace("%", "")
-                        .replace("درصد", "")
-                        .strip()
-                    )
-                    value = float(normalized)
+                    normalized = text.lower().replace("px", "").strip()
+                    value = int(normalized)
                 except ValueError:
-                    await event.reply("⚠️ Please send a valid number.")
+                    await event.reply("Please send a valid pixel size.")
                     return
             else:
                 try:
-                    value = int(_normalize_numeric_text(text))
+                    value = int(text)
                 except ValueError:
                     await event.reply("⚠️ Please send a number.")
                     return
@@ -2794,8 +2762,6 @@ async def _handle_text_input(event, pending: dict):
             draft = _watermark_draft(owner_id)
             draft[field] = value
             pending["_watermark_settings"] = draft.copy()
-            # Persist each accepted value so a user/admin ID mismatch cannot
-            # make the menu appear stuck on the old draft.
             from .normal_mode_store import save_watermark_settings
             save_watermark_settings(draft)
         elif input_type == "bulk:privacy_target":
@@ -2845,9 +2811,9 @@ async def _handle_normal_action(event, data: str, automation):
             if getattr(automation, "normal_mode", False)
             else "normal"
         )
-        
-        
-        
+
+
+
         save_active_mode(target_mode)
         automation.normal_mode = target_mode == "normal"
         from .menus.normal_mode import build_normal_main_menu
@@ -3109,6 +3075,15 @@ async def _handle_profile_apply_action(event, data: str, automation):
             from .menus.clone_mode import build_clone_mode_menu
             menu_text, menu_keyboard = build_clone_mode_menu(automation)
         await status.edit(menu_text, buttons=menu_keyboard)
+        if mode == "clone" and getattr(status, "_message", None) is not None:
+            from types import SimpleNamespace
+            preview_event = SimpleNamespace(
+                _query=SimpleNamespace(message=status._message),
+            )
+            async def _answer(*args, **kwargs):
+                return None
+            preview_event.answer = _answer
+            await _edit_clone_mode_menu(preview_event, automation)
         await event.answer(
             f"Applied: {results['success']} | Skipped: {results['skipped']} | "
             f"Failed: {results['failed']}"
@@ -3317,9 +3292,7 @@ async def _refresh_pending_target(pending, automation):
         from .menus.clone_mode import build_clone_mode_menu
         if input_type.startswith("clone_mode:wm:"):
             from .menus.clone_mode import build_watermark_settings_menu
-            watermark_settings = pending.get("_watermark_settings")
-            if watermark_settings is None:
-                watermark_settings = _watermark_menu_data(pending.get("_owner_id", 0))
+            watermark_settings = pending.get("_watermark_settings") or _watermark_menu_data(pending.get("_owner_id", 0))
             text, keyboard = build_watermark_settings_menu(watermark_settings)
         else:
             text, keyboard = build_clone_mode_menu(automation)
@@ -3359,6 +3332,7 @@ async def _refresh_pending_target(pending, automation):
         preview_path = None
         normal_photo = None
         clone_photo = None
+        preview_path = None
         if input_type.startswith("normal:"):
             from .menus.normal_mode import normal_photo_path
             normal_photo = normal_photo_path(int(data.get("clone_idx", 1)))

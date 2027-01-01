@@ -1,6 +1,6 @@
 """Clone Mode settings menu."""
 
-__TCM_FILE_HASH__ = "clone_settings__menus__clone_mode00005"
+__TCM_FILE_HASH__ = "clone_settings__menus__clone_mode00010"
 
 
 from ..utils.keyboards import make_inline_keyboard
@@ -55,9 +55,9 @@ def build_watermark_settings_menu(settings=None):
     opacity = settings.get("opacity", 55)
     darkness = settings.get("darkness", 100)
     try:
-        font_size = float(settings.get("font_size", 7.5))
+        size = float(settings.get("size", 40))
     except (TypeError, ValueError):
-        font_size = 7.5
+        size = 40
     orientation = settings.get("orientation", "horizontal")
     background = settings.get("background", "full")
     watermark_text = settings.get("text") or "{NAME}"
@@ -68,7 +68,7 @@ def build_watermark_settings_menu(settings=None):
         f"Angle: {angle}°\n"
         f"Opacity: {opacity}%\n"
         f"Blackness: {darkness}%\n"
-        f"Font size: {font_size:g}%\n"
+        f"Size: {size:g}px\n"
         f"Direction: {orientation.title()}\n"
         f"Background: {'Full width' if background == 'full' else 'Text only'}"
     )
@@ -79,7 +79,7 @@ def build_watermark_settings_menu(settings=None):
         [("Angle🔄", "action:clone_mode:wm_input:angle"),
          ("Opacity🌫", "action:clone_mode:wm_input:opacity")],
         [("Blackness⚫", "action:clone_mode:wm_input:darkness")],
-        [("Font size🔤", "action:clone_mode:wm_input:font_size")],
+        [("Size🔤", "action:clone_mode:wm_input:size")],
         [("Direction↕️", "action:clone_mode:wm_toggle:orientation"),
          ("Background▰", "action:clone_mode:wm_toggle:background")],
         [("Reset settings🔁", "action:clone_mode:wm_reset")],

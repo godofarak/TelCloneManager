@@ -14,12 +14,14 @@ Video watermark output is Telegram-profile-compatible:
   - Max 9.5 seconds
 """
 
-__TCM_FILE_HASH__ = "watermark_engine00006"
+__TCM_FILE_HASH__ = "watermark_engine00012"
 
 
 import os
 import subprocess
 import logging
+import hashlib
+import json
 from typing import Optional
 
 logger = logging.getLogger("TG-Auto")
@@ -55,8 +57,17 @@ def _get_font(size: int):
             return ImageFont.truetype(path, size)
         except (OSError, IOError):
             continue
-
-    return ImageFont.load_default()
+    try:
+        import PIL
+        package_font = os.path.join(
+            os.path.dirname(PIL.__file__), "fonts", "DejaVuSans-Bold.ttf"
+        )
+        return ImageFont.truetype(package_font, size)
+    except (OSError, IOError, ImportError):
+        try:
+            return ImageFont.load_default(size=size)
+        except TypeError:
+            return ImageFont.load_default()
 
 
 def _find_font_file() -> Optional[str]:
@@ -104,6 +115,7 @@ def add_image_watermark(
     text: str,
     session_name: str = "Unknown",
     settings: Optional[dict] = None,
+    size: Optional[int] = None,
 ) -> bool:
     """
     Add text watermark to an image.
@@ -113,7 +125,6 @@ def add_image_watermark(
     - Band is lifted 20% up from the very bottom
     - Font size = 75% of band height (auto-shrinks if too wide)
     """
-    text = str(text or "")
     try:
         from PIL import Image, ImageDraw
     except ImportError:
@@ -123,11 +134,16 @@ def add_image_watermark(
         )
         return False
 
+    text = str(text or "")
     try:
         img = Image.open(input_path).convert("RGB")
+        resampling = getattr(Image, "Resampling", Image)
+        img = img.resize((640, 640), resampling.LANCZOS)
         width, height = img.size
 
-        settings = settings or {}
+        settings = dict(settings or {})
+        if size is not None:
+            settings["size"] = size
         x_percent = max(0, min(100, int(settings.get("x", 50))))
         y_percent = max(0, min(100, int(settings.get("y", 25))))
         user_angle = int(settings.get("angle", 0)) % 360
@@ -139,11 +155,10 @@ def add_image_watermark(
 
         draw = ImageDraw.Draw(img)
         try:
-            font_percent = float(settings.get("font_size", 7.5))
+            font_size = float(settings.get("size", settings.get("font_size", 40)))
         except (TypeError, ValueError):
-            font_percent = 7.5
-        font_percent = max(1.0, min(100.0, font_percent))
-        current_size = max(10, int(min(width, height) * font_percent / 100))
+            font_size = 40
+        current_size = max(1, min(1000, int(font_size)))
         font = _get_font(current_size)
         try:
             bbox = draw.textbbox((0, 0), text, font=font)
@@ -152,18 +167,6 @@ def add_image_watermark(
         except AttributeError:
             text_width, text_height = draw.textsize(text, font=font)
 
-        max_width = width * 0.9
-        while text_width > max_width and current_size > 10:
-            current_size = max(10, int(current_size * 0.9))
-            font = _get_font(current_size)
-            try:
-                bbox = draw.textbbox((0, 0), text, font=font)
-                text_width = bbox[2] - bbox[0]
-                text_height = bbox[3] - bbox[1]
-            except AttributeError:
-                text_width, text_height = draw.textsize(text, font=font)
-
-        
         padding = max(4, int(min(width, height) * 0.008))
         outline_width = max(1, int(min(width, height) * 0.006))
         box_alpha = int(255 * opacity / 100)
@@ -173,7 +176,7 @@ def add_image_watermark(
         
         text_layer = Image.new(
             "RGBA",
-            (text_width + padding * 2, text_height + padding * 3),
+            (text_width + padding * 2, text_height + padding * 2),
             (0, 0, 0, 0),
         )
         text_draw = ImageDraw.Draw(text_layer)
@@ -434,7 +437,9 @@ def watermark_file(
     base_name = os.path.splitext(os.path.basename(input_path))[0]
 
     if ext in {".jpg", ".jpeg", ".png", ".webp"}:
-        output_path = os.path.join(base_dir, f"{base_name}_wm.jpg")
+        settings_key = json.dumps(settings or {}, sort_keys=True, separators=(",", ":"))
+        settings_hash = hashlib.sha256(settings_key.encode("utf-8")).hexdigest()[:12]
+        output_path = os.path.join(base_dir, f"{base_name}_wm_{settings_hash}.jpg")
         if add_image_watermark(
             input_path, output_path, text, session_name, settings=settings
         ):

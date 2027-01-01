@@ -1,6 +1,6 @@
 """Persistent profile settings for Clone Mod and Normal Mode."""
 
-__TCM_FILE_HASH__ = "clone_settings__normal_mode_store00003"
+__TCM_FILE_HASH__ = "clone_settings__normal_mode_store00006"
 
 
 import json
@@ -27,7 +27,7 @@ def _default_watermark_settings():
         "angle": 0,
         "opacity": 55,
         "darkness": 100,
-        "font_size": 7.5,
+        "size": 40,
         "orientation": "horizontal",
         "background": "full",
     }
@@ -50,6 +50,8 @@ def load_watermark_settings():
         except (FileNotFoundError, json.JSONDecodeError, OSError):
             data = {}
 
+    if isinstance(data, dict) and "size" not in data and "font_size" in data:
+        data["size"] = data["font_size"]
     result = dict(defaults)
     if isinstance(data, dict):
         result.update({key: data[key] for key in defaults if key in data})
