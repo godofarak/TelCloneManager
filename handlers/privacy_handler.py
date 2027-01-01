@@ -5,7 +5,7 @@ Handler for privacy commands:
   prof hideall           — force base rule to Nobody
 """
 
-__TCM_FILE_HASH__ = "handlers__privacy_handler00002"
+__TCM_FILE_HASH__ = "handlers__privacy_handler00003"
 
 
 import asyncio
@@ -330,7 +330,8 @@ def register_privacy_handler(automation):
                 )
                 if target_chat_ids:
                     target_desc += (
-                        f" | CHATID: {', '.join(str(value) for value in target_chat_ids)}"
+                        " | CHATID: "
+                        + ", ".join(f"`{value}`" for value in target_chat_ids)
                     )
                 if failed:
                     target_desc += f" ({len(failed)} failed)"
@@ -342,7 +343,7 @@ def register_privacy_handler(automation):
                     
                     
                     target_user_ids = [main_user_id]
-                    target_desc = f"self (CHATID: {main_user_id})"
+                    target_desc = f"self (CHATID: `{main_user_id}`)"
                     logger.info(
                         "[PRIVACY-CMD] Context: Saved Messages → Main self "
                         f"{main_user_id}"
@@ -368,7 +369,7 @@ def register_privacy_handler(automation):
                     target_chat_ids = [privacy_chat_id]
                     target_desc = (
                         f"chat '{chat_name}' "
-                        f"(CHATID: {getattr(chat, 'id', privacy_chat_id)})"
+                        f"(CHATID: `{getattr(chat, 'id', privacy_chat_id)}`)"
                     )
                     logger.info(
                         f"[PRIVACY-CMD] Context: group/channel "

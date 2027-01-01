@@ -1,6 +1,6 @@
 """Show groups and channels shared by Main and all clones."""
 
-__TCM_FILE_HASH__ = "handlers__all_handler00002"
+__TCM_FILE_HASH__ = "handlers__all_handler00003"
 
 
 import asyncio
@@ -13,7 +13,6 @@ from telethon.errors import FloodWaitError
 from telethon.tl.functions.channels import LeaveChannelRequest
 from telethon.tl.functions.messages import DeleteChatUserRequest
 from telethon.tl.types import Channel, Chat
-from config import BRIDGE_GROUP
 
 logger = logging.getLogger("TG-Auto")
 
@@ -31,22 +30,6 @@ def _chat_id(entity):
 def _public_link(entity):
     username = getattr(entity, "username", None)
     return f"https://t.me/{username}" if username else "_"
-
-
-def _is_bridge_entity(entity):
-    """Return True when an entity is the configured bridge group/channel."""
-    if BRIDGE_GROUP is None:
-        return False
-    try:
-        configured_id = int(BRIDGE_GROUP)
-        entity_id = (
-            int(_chat_id(entity))
-            if isinstance(entity, (Chat, Channel))
-            else None
-        )
-        return entity_id == configured_id
-    except (TypeError, ValueError):
-        return False
 
 
 def _format_clone_numbers(numbers):
@@ -127,12 +110,6 @@ def register_all_handler(automation):
                         async for dialog in client.iter_dialogs():
                             entity = dialog.entity
                             if not isinstance(entity, (Chat, Channel)):
-                                continue
-                            if _is_bridge_entity(entity):
-                                logger.info(
-                                    "[ALL-BACK] Skipping bridge for %s",
-                                    name,
-                                )
                                 continue
                             try:
                                 await _leave_entity(client, entity)

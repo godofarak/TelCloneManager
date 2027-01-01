@@ -2,7 +2,7 @@
 Safety menu — FloodWait history, session health, dead sessions.
 """
 
-__TCM_FILE_HASH__ = "clone_settings__menus__config_menu00002"
+__TCM_FILE_HASH__ = "clone_settings__menus__config_menu00003"
 
 
 import os
@@ -13,12 +13,10 @@ from ..utils.keyboards import make_inline_keyboard
 
 def build_config_menu(automation):
     """Build the general configuration menu."""
-    bridge = getattr(automation, "bridge_group_id", None)
     clone_mode = getattr(automation, "profile_mode", None) or "unknown"
     text = (
         "⚙️ **Configuration**\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
-        f"🌉 **Bridge Group:** `{bridge if bridge is not None else 'not set'}`\n"
         f"🎨 **Profile Mode:** `{clone_mode}`\n"
         f"👥 **Clones:** `{len(automation.clone_clients)}`\n\n"
         "Choose a configuration section:"

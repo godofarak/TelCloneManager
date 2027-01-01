@@ -1,9 +1,10 @@
 """Main-only notification suppression for selected groups/chats."""
 
-__TCM_FILE_HASH__ = "handlers__mute_handler00002"
+__TCM_FILE_HASH__ = "handlers__mute_handler00003"
 
 
 import logging
+import html
 import re
 
 from telethon import events, utils
@@ -101,23 +102,23 @@ def register_mute_handler(automation):
                 username = getattr(entity, "username", None)
                 link = f"https://t.me/{username}" if username else "Unavailable"
                 lines.extend([
-                    f"{index}. {title}",
-                    f"Chat ID: {chat_id}",
-                    f"Join link: {link}",
+                    f"{index}. {html.escape(str(title))}",
+                    f"Chat ID: <code>{chat_id}</code>",
+                    f"Join link: {html.escape(link)}",
                     "",
                 ])
             except Exception as exc:
                 logger.warning("[MUTE] Could not resolve muted chat %s: %s", chat_id, exc)
                 lines.extend([
                     f"{index}. Unknown",
-                    f"Chat ID: {chat_id}",
+                    f"Chat ID: <code>{chat_id}</code>",
                     "Join link: Unavailable",
                     "",
                 ])
 
         report = "\n".join(lines).rstrip()
         if len(report) <= 4096:
-            await event.edit(report, parse_mode=None)
+            await event.edit(report, parse_mode="html")
             return
 
         
@@ -135,9 +136,9 @@ def register_mute_handler(automation):
         if current:
             chunks.append("\n\n".join(current))
 
-        await event.edit(chunks[0], parse_mode=None)
+        await event.edit(chunks[0], parse_mode="html")
         for chunk in chunks[1:]:
-            await event.respond(chunk, parse_mode=None)
+            await event.respond(chunk, parse_mode="html")
 
     @client.on(events.NewMessage())
     async def _suppress_notifications(event):

@@ -1,10 +1,9 @@
 """
 Entity resolution module.
 Resolves Telegram entities by @username (global) or integer ID (cache).
-Includes bridge fallback for private users.
 """
 
-__TCM_FILE_HASH__ = "entity_resolver00002"
+__TCM_FILE_HASH__ = "entity_resolver00003"
 
 
 import asyncio
@@ -30,7 +29,6 @@ class ChatTarget:
     username: Optional[str] = None
     entity_type: str = "unknown"
     display_name: str = ""
-    bridge_seeded: bool = False
     send_target: Union[str, int] = 0
 
     def __post_init__(self) -> None:
@@ -75,7 +73,7 @@ async def resolve_entity(
 ) -> Optional[object]:
     """
     Resolve entity by @username (global) or integer ID (cache).
-    silent: if True, don't log errors (used for bridge probe).
+    silent: if True, don't log resolution errors.
     """
     try:
         return await client.get_entity(target)
@@ -97,85 +95,11 @@ async def resolve_entity(
         return None
 
 
-async def resolve_entity_with_bridge(
-    client: TelegramClient,
-    target,
-    session_name: str = "Unknown",
-    main_client: Optional[TelegramClient] = None,
-    bridge_group_id: Optional[int] = None,
-    other_clones: Optional[list] = None,
-    other_names: Optional[list] = None,
-):
-    """
-    Resolve entity with bridge fallback.
-
-    Steps:
-      1. Try direct resolution (silent)
-      2. If fails and bridge context available → try bridge
-      3. Retry with new target after bridge
-    """
-    
-    entity = await resolve_entity(client, target, session_name, silent=True)
-    if entity is not None:
-        return entity
-
-    
-    if main_client is not None and bridge_group_id is not None:
-        try:
-            from bridge import prepare_entity_for_clones
-
-            logger.info(
-                f"[{session_name}] Attempting bridge fallback for {target}…"
-            )
-
-            result = await prepare_entity_for_clones(
-                main_client=main_client,
-                entity_id=target,
-                clone_clients=other_clones or [client],
-                clone_names=other_names or [session_name],
-                bridge_group_id=bridge_group_id,
-            )
-
-            if result["success"]:
-                new_target = result["target"]
-                logger.info(
-                    f"[{session_name}] Bridge {result['method']} — "
-                    f"retrying with {new_target}"
-                )
-                
-                entity = await resolve_entity(
-                    client, new_target, session_name, silent=False,
-                )
-                if entity is not None:
-                    return entity
-                logger.error(
-                    f"[{session_name}] Post-bridge resolve still failed"
-                )
-            else:
-                logger.error(
-                    f"[{session_name}] Bridge {result['method']} for {target}"
-                )
-
-        except Exception as e:
-            logger.error(f"[{session_name}] Bridge fallback error: {e}")
-
-    
-    logger.error(
-        f"[{session_name}] Failed to resolve {target} even after bridge"
-    )
-    return None
-
-
 async def auto_extract_chat_target(
     main_client: TelegramClient,
     event,
-    clone_clients,
-    clone_names,
-    bridge_group,
 ) -> ChatTarget:
     """Auto-extract best send-target from event chat."""
-    from bridge import prepare_entity_for_clones
-
     chat_id = event.chat_id
 
     try:
@@ -204,30 +128,7 @@ async def auto_extract_chat_target(
 
     logger.warning(f"[RESOLVE] No username for '{display_name}' (ID={chat_id})")
 
-    seeded = False
-    if bridge_group is not None and clone_clients:
-        try:
-            result = await prepare_entity_for_clones(
-                main_client=main_client,
-                entity_id=chat_id,
-                clone_clients=clone_clients,
-                clone_names=clone_names,
-                bridge_group_id=bridge_group,
-            )
-            seeded = result.get("success", False)
-            if seeded and result.get("method") == "username":
-                
-                new_target = result["target"]
-                logger.info(f"[RESOLVE] Using discovered username: {new_target}")
-                return ChatTarget(
-                    chat_id=chat_id, username=new_target,
-                    entity_type=entity_type, display_name=display_name,
-                    bridge_seeded=True, send_target=new_target,
-                )
-        except Exception as e:
-            logger.error(f"[RESOLVE] Bridge seeding failed: {e}")
-
     return ChatTarget(
         chat_id=chat_id, username=None, entity_type=entity_type,
-        display_name=display_name, bridge_seeded=seeded, send_target=chat_id,
+        display_name=display_name, send_target=chat_id,
     )

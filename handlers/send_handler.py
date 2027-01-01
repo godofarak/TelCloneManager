@@ -1,8 +1,8 @@
 """
-Send command handler with state persistence, bridge fallback, and Dclick support.
+Send command handler with state persistence and Dclick support.
 """
 
-__TCM_FILE_HASH__ = "handlers__send_handler00020"
+__TCM_FILE_HASH__ = "handlers__send_handler00023"
 
 
 import asyncio
@@ -17,10 +17,10 @@ from typing import List, Optional, Tuple
 
 from telethon import TelegramClient, events
 
-from config import BUTTON_CLICK_TIMEOUT, BRIDGE_GROUP
+from config import BUTTON_CLICK_TIMEOUT
 from command_parser import parse_send_command
 from entity_resolver import ChatTarget, auto_extract_chat_target
-from message_sender import safe_send_message, pre_bridge_target
+from message_sender import safe_send_message
 from loop_manager import make_loop_key
 from state_persistence import (
     register_loop,
@@ -40,12 +40,52 @@ from state_persistence import (
 logger = logging.getLogger("TG-Auto")
 
 NO_TRACE_DELETE_DELAY = 5.0
+_ACTIVE_SEND_TASKS = {}
 SEND_EVENT_DB_PATH = (
     Path(__file__).resolve().parents[1]
     / "sessions"
     / "_send_event_claims.sqlite3"
 )
 SEND_EVENT_CLAIM_TTL = 30 * 24 * 60 * 60
+
+
+def track_active_send_task(chat_id, text, task, kind="finite"):
+    """Track cancellable sends by their source chat and exact message text."""
+    key = (int(chat_id), str(text))
+    tasks = _ACTIVE_SEND_TASKS.setdefault(key, {})
+    tasks[task] = kind
+
+    def _remove(done_task):
+        current = _ACTIVE_SEND_TASKS.get(key)
+        if current is None:
+            return
+        current.pop(done_task, None)
+        if not current:
+            _ACTIVE_SEND_TASKS.pop(key, None)
+
+    task.add_done_callback(_remove)
+
+
+async def cancel_active_send_tasks(chat_id=None, text=None, kinds=None):
+    """Cancel active sends matching the supplied chat, text, and task kinds."""
+    selected_kinds = set(kinds) if kinds is not None else None
+    current_task = asyncio.current_task()
+    matches = []
+    for (source_chat_id, source_text), tasks in list(_ACTIVE_SEND_TASKS.items()):
+        if chat_id is not None and source_chat_id != int(chat_id):
+            continue
+        if text is not None and source_text != str(text):
+            continue
+        for task, kind in list(tasks.items()):
+            if task is current_task or task.done():
+                continue
+            if selected_kinds is None or kind in selected_kinds:
+                matches.append(task)
+    for task in matches:
+        task.cancel()
+    if matches:
+        await asyncio.gather(*matches, return_exceptions=True)
+    return len(matches)
 
 
 def _claim_send_event(event):
@@ -242,10 +282,22 @@ def register_send_handler(automation):
             )
             return
 
+        current_task = asyncio.current_task()
+        if current_task is not None:
+            track_active_send_task(
+                event.chat_id,
+                parsed["text"],
+                current_task,
+                kind=(
+                    "loop"
+                    if parsed.get("loop_interval") is not None
+                    and parsed.get("send_count") is None
+                    else "finite"
+                ),
+            )
+
         chat_target = await auto_extract_chat_target(
             automation.main_client, event,
-            automation.clone_clients, automation.clone_names,
-            BRIDGE_GROUP,
         )
 
         text = parsed["text"]
@@ -299,7 +351,7 @@ def register_send_handler(automation):
         if loop_interval is not None:
             reply_lines.append(
                 f"🔁 Loop   : every {loop_interval}s "
-                f"(stop with `stop \"{text}\"`)"
+                f"(stop with `stoploop \"{text}\"`)"
             )
         base_status_text = "\n".join(reply_lines)
         if send_count is not None and loop_interval is not None:
@@ -389,7 +441,6 @@ def register_send_handler(automation):
                     "username": chat_target.username,
                     "entity_type": chat_target.entity_type,
                     "display_name": chat_target.display_name,
-                    "bridge_seeded": chat_target.bridge_seeded,
                     "send_target": chat_target.send_target,
                 },
                 "text": text,
@@ -450,6 +501,7 @@ def register_send_handler(automation):
                     progress_state=progress_state,
                 )
             )
+            track_active_send_task(event.chat_id, text, task, kind="finite")
             await automation.loops.register(key, task)
         elif loop_interval is not None:
             register_loop(event.chat_id, text, params)
@@ -477,6 +529,7 @@ def register_send_handler(automation):
                     clone_indices=clone_indices,
                 )
             )
+            track_active_send_task(event.chat_id, text, task, kind="loop")
             await automation.loops.register(key, task)
         else:
             await _execute_send_with_state(
@@ -989,22 +1042,8 @@ async def _execute_send_with_state(
             unregister_sequential(seq_id)
         return result
 
-    bridge_id = BRIDGE_GROUP
     identity_cache = {}
-
-
     effective_target = chat_target.send_target
-    if clone_clients:
-        try:
-            effective_target = await pre_bridge_target(
-                target=chat_target.send_target,
-                main_client=automation.main_client,
-                bridge_group_id=bridge_id,
-                all_clone_clients=clone_clients,
-                all_clone_names=clone_names,
-            )
-        except Exception as e:
-            logger.error(f"[SEND] Pre-bridge failed: {e}")
 
     if delay == 0 and not button_text and loop_id is None:
         async def _send_batch_one(c, n):
@@ -1018,11 +1057,6 @@ async def _execute_send_with_state(
                 click_chain_delay=click_chain_delay,
                 reply_text=reply_text,
                 if_structure=if_structure,
-                main_client=automation.main_client,
-                bridge_group_id=bridge_id,
-                all_clone_clients=automation.clone_clients,
-                all_clone_names=automation.clone_names,
-                override_target=effective_target,
                 dclick_text=dclick_text,
                 dclick_delay=dclick_delay,
                 on_sent=effective_on_sent,
@@ -1078,11 +1112,6 @@ async def _execute_send_with_state(
                     click_chain_delay=click_chain_delay,
                     reply_text=reply_text,
                     if_structure=if_structure,
-                    main_client=automation.main_client,
-                    bridge_group_id=bridge_id,
-                    all_clone_clients=automation.clone_clients,
-                    all_clone_names=automation.clone_names,
-                    override_target=effective_target,
                     dclick_text=dclick_text,
                     dclick_delay=dclick_delay,
                     return_message=loop_id is not None,
@@ -1436,6 +1465,7 @@ async def resume_all_loops(automation):
                         clone_indices=params.get("clone_indices"),
                     )
                 )
+                track_active_send_task(chat_id, text, task, kind="loop")
                 await automation.loops.register(key, task)
                 logger.info(f"[RESUME] ✓ Resumed loop: {loop_id}")
 
@@ -1504,17 +1534,6 @@ async def _execute_reply_chain_loop(
 
     effective_target = chat_target.send_target
     identity_cache = {}
-    if clients:
-        try:
-            effective_target = await pre_bridge_target(
-                target=effective_target,
-                main_client=automation.main_client,
-                bridge_group_id=BRIDGE_GROUP,
-                all_clone_clients=clients,
-                all_clone_names=names,
-            )
-        except Exception as exc:
-            logger.error("[SEND] Reply-chain bridge failed: %s", exc)
 
     for offset, (client, name) in enumerate(senders):
         index = start_sender_index + offset
@@ -1551,11 +1570,6 @@ async def _execute_reply_chain_loop(
                 if_structure=if_structure,
                 dclick_text=dclick_text,
                 dclick_delay=dclick_delay,
-                main_client=automation.main_client,
-                bridge_group_id=BRIDGE_GROUP,
-                all_clone_clients=automation.clone_clients,
-                all_clone_names=names,
-                override_target=effective_target,
                 return_message=True,
                 on_sent=effective_on_sent,
                 click_reply_to_sent=click_reply_to_sent,
@@ -1568,14 +1582,14 @@ async def _execute_reply_chain_loop(
                         phase="sender_failed",
                         current_sender_index=index,
                         current_sender_name=name,
-                        next_sender_index=index,
+                        next_sender_index=index + 1,
                         last_action="sender_failed",
                     )
                 logger.warning(
                     "[REP] [%s] Message was not sent; skipping to the next sender",
                     name,
                 )
-                break
+                continue
 
             if loop_id is not None:
                 update_loop_progress(
@@ -1615,14 +1629,14 @@ async def _execute_reply_chain_loop(
                     phase="sender_failed",
                     current_sender_index=index,
                     current_sender_name=name,
-                    next_sender_index=index,
+                    next_sender_index=index + 1,
                     last_action="sender_failed",
                 )
             logger.exception(
                 "[REP] [%s] Sender failed; continuing with the next sender",
                 name,
             )
-            break
+            continue
         finally:
             reply_handler.closed = True
             client.remove_event_handler(reply_handler)
@@ -1790,6 +1804,9 @@ async def resume_all_bounded_sends(automation):
                         progress_state=state,
                     ),
                     name=f"resume-send-{progress_id}",
+                )
+                track_active_send_task(
+                    source_chat_id, text, task, kind="finite"
                 )
                 await automation.loops.register(key, task)
                 logger.info(

@@ -2,7 +2,7 @@
 Command parser for the Telegram bot.
 
 Supports all commands including:
-    send, stop, stopall, mainclick, cloneNclick, mainDclick,
+    send, stop, stoploop, stopall, mainclick, cloneNclick, mainDclick,
     forward10(account) CHATID "trigger" for @user /delay send(main) "line N",
     forwardloop10(account) CHATID "trigger" for @user /delay send "line N" [-n],
     rep25(random) CHATID "trigger" send "text" /delay send(main) "LINE N",
@@ -13,7 +13,7 @@ Supports all commands including:
     del, list, Dclick inside send, direct click, react with link
 """
 
-__TCM_FILE_HASH__ = "command_parser00003"
+__TCM_FILE_HASH__ = "command_parser00004"
 
 
 import re
@@ -53,6 +53,11 @@ REP_COMMAND_PATTERN = re.compile(
 
 STOP_PATTERN = re.compile(
     r"""^stop\s+(?P<q>["'])(?P<text>.+?)(?P=q)\s*$""",
+    re.IGNORECASE | re.DOTALL,
+)
+
+STOPLOOP_PATTERN = re.compile(
+    r"""^stoploop\s+(?P<q>["'])(?P<text>.+?)(?P=q)\s*$""",
     re.IGNORECASE | re.DOTALL,
 )
 
@@ -782,6 +787,11 @@ def parse_list_media_command(raw):
 
 def parse_stop_command(raw):
     m = STOP_PATTERN.match(raw.strip())
+    return m.group("text") if m else None
+
+
+def parse_stoploop_command(raw):
+    m = STOPLOOP_PATTERN.match(raw.strip())
     return m.group("text") if m else None
 
 

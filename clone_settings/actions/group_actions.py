@@ -2,10 +2,11 @@
 Group actions — join/leave groups for all clones.
 """
 
-__TCM_FILE_HASH__ = "clone_settings__actions__group_actions00002"
+__TCM_FILE_HASH__ = "clone_settings__actions__group_actions00003"
 
 
 import asyncio
+import html
 import logging
 import re
 
@@ -184,9 +185,14 @@ async def complete_leave_group(event, text: str, automation):
         return
 
     label = f"@{username}" if username else str(chat_id)
+    display_label = (
+        f"<code>{chat_id}</code>" if chat_id is not None
+        else html.escape(label)
+    )
     status_msg = await event.reply(
-        f"👋 Leaving **{label}** with "
-        f"{len(automation.clone_clients)} clone(s)…"
+        f"👋 Leaving {display_label} with "
+        f"{len(automation.clone_clients)} clone(s)…",
+        parse_mode="HTML",
     )
 
     results = {"success": 0, "failed": 0, "not_in": 0}
@@ -226,10 +232,11 @@ async def complete_leave_group(event, text: str, automation):
 
     try:
         await status_msg.edit(
-            f"✅ **Leave Complete: {label}**\n\n"
+            f"✅ Leave Complete: {display_label}\n\n"
             f"✓ Left: {results['success']}\n"
             f"⏭ Not in: {results['not_in']}\n"
-            f"✗ Failed: {results['failed']}"
+            f"✗ Failed: {results['failed']}",
+            parse_mode="HTML",
         )
     except Exception:
         pass

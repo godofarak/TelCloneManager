@@ -5,7 +5,7 @@ Handler for temporary main commands:
 
 When temp main is active, this handler catches ALL messages from
 the temp main user and processes known commands:
-  - send, stop, stopall
+  - send, stop, stoploop, stopall
   - mirror on/off + mirror replication (text + media)
   - react
   - click
@@ -13,7 +13,7 @@ the temp main user and processes known commands:
   - +me is always disabled for temp main
 """
 
-__TCM_FILE_HASH__ = "handlers__temp_main_handler00003"
+__TCM_FILE_HASH__ = "handlers__temp_main_handler00005"
 
 
 import asyncio
@@ -618,12 +618,8 @@ async def _cmd_mirror_text(automation, event, text):
     """Mirror text message from temp main."""
     from entity_resolver import auto_extract_chat_target
     from message_sender import safe_send_message
-    from config import BRIDGE_GROUP
-
     chat_target = await auto_extract_chat_target(
         automation.main_client, event,
-        automation.clone_clients, automation.clone_names,
-        BRIDGE_GROUP,
     )
 
     tasks = [
@@ -640,12 +636,8 @@ async def _cmd_mirror_text(automation, event, text):
 async def _cmd_mirror_media(automation, event):
     """Mirror media from temp main."""
     from entity_resolver import auto_extract_chat_target, resolve_entity
-    from config import BRIDGE_GROUP
-
     chat_target = await auto_extract_chat_target(
         automation.main_client, event,
-        automation.clone_clients, automation.clone_names,
-        BRIDGE_GROUP,
     )
 
     try:
@@ -683,7 +675,6 @@ async def _cmd_send(automation, event, raw):
     from command_parser import parse_send_command
     from entity_resolver import auto_extract_chat_target
     from handlers.send_handler import _execute_send_with_state, _select_clones
-    from config import BRIDGE_GROUP
 
     modified = re.sub(r'\+me\b', '-me', raw, flags=re.IGNORECASE)
     if '-me' not in modified.lower():
@@ -693,12 +684,25 @@ async def _cmd_send(automation, event, raw):
     if not parsed:
         return
 
+    from handlers.send_handler import track_active_send_task
+    current_task = asyncio.current_task()
+    if current_task is not None:
+        track_active_send_task(
+            event.chat_id,
+            parsed["text"],
+            current_task,
+            kind=(
+                "loop"
+                if parsed.get("loop_interval") is not None
+                and parsed.get("send_count") is None
+                else "finite"
+            ),
+        )
+
     parsed["include_me"] = False
 
     chat_target = await auto_extract_chat_target(
         automation.main_client, event,
-        automation.clone_clients, automation.clone_names,
-        BRIDGE_GROUP,
     )
 
     selected_clients, selected_names = _select_clones(
@@ -731,6 +735,9 @@ async def _cmd_send(automation, event, raw):
                 dclick_delay=parsed.get("dclick_delay", 0),
             )
         )
+        track_active_send_task(
+            event.chat_id, parsed["text"], task, kind="loop"
+        )
         await automation.loops.register(key, task)
         await event.reply(
             f"🔁 Loop started: `{parsed['text']}` "
@@ -751,31 +758,10 @@ async def _cmd_send(automation, event, raw):
 
 
 async def _cmd_stop(automation, event, raw, raw_lower):
-    """Handle stop / stopall."""
-    from command_parser import parse_stop_command
-    from loop_manager import make_loop_key
-    from state_persistence import unregister_loop
+    """Handle stop commands while a Temporary Main is active."""
+    from handlers.stop_handler import handle_stop_command
 
-    if raw_lower == "stopall":
-        all_keys = list(automation.loops.active.keys())
-        count = await automation.loops.cancel_all()
-        for key in all_keys:
-            try:
-                unregister_loop(key[0], key[1])
-            except Exception:
-                pass
-        await event.reply(f"🛑 Stopped {count} loop(s)")
-        return
-
-    stop_text = parse_stop_command(raw)
-    if stop_text:
-        key = make_loop_key(event.chat_id, stop_text)
-        await automation.loops.cancel_by_key(key)
-        try:
-            unregister_loop(event.chat_id, stop_text)
-        except Exception:
-            pass
-        await event.reply(f'🛑 Stopped loop for "{stop_text}"')
+    await handle_stop_command(automation, event, raw)
 
 
 async def _cmd_react(automation, event, raw):
@@ -787,7 +773,6 @@ async def _cmd_react(automation, event, raw):
         POSITIVE_REACTIONS,
         resolve_peer_and_react,
     )
-    from config import BRIDGE_GROUP
 
     parsed = parse_react_with_link_command(raw)
     if not parsed:
@@ -842,9 +827,6 @@ async def _cmd_react(automation, event, raw):
             tasks.append(resolve_peer_and_react(
                 client=c, chat_id=chat_id, msg_id=msg_id, emoji=selected_emoji,
                 session_name=n, main_client=automation.main_client,
-                bridge_group_id=BRIDGE_GROUP,
-                all_clone_clients=automation.clone_clients,
-                all_clone_names=automation.clone_names,
             ))
     results = await asyncio.gather(*tasks, return_exceptions=True)
     ok = sum(1 for r in results if r is True)

@@ -1,9 +1,10 @@
 """Reply-trigger automation for Main, clones, and random account selection."""
 
-__TCM_FILE_HASH__ = "handlers__rep_handler00002"
+__TCM_FILE_HASH__ = "handlers__rep_handler00003"
 
 
 import asyncio
+import html
 import logging
 import random
 import re
@@ -37,7 +38,21 @@ async def _edit_status(status_event, text):
     if status_event is None:
         return
     try:
-        await status_event.edit(text, parse_mode=None)
+        protected = []
+
+        def protect_id(match):
+            marker = f"\x00TCM_CODE_{len(protected)}\x00"
+            protected.append((marker, match.group(1)))
+            return marker
+
+        safe_text = re.sub(r"<code>(-?\d+|ANY)</code>", protect_id, text)
+        safe_text = html.escape(safe_text)
+        for marker, value in protected:
+            safe_text = safe_text.replace(
+                marker,
+                f"<code>{html.escape(value)}</code>",
+            )
+        await status_event.edit(safe_text, parse_mode="html")
     except Exception:
         
         
@@ -260,7 +275,7 @@ async def start_rep_job(automation, parsed, status_event=None, restore=None):
 
     status_lines = [
         "🔁 REP listener active",
-        f"Source chat ID: {source_chat}",
+        f"Source chat ID: <code>{source_chat}</code>",
         f"Start account: {start_account_name}",
         f"Trigger: {parsed['trigger']}",
         f"Trigger sender ID: {trigger_sender_id or 'ANY'}",
@@ -279,7 +294,7 @@ async def start_rep_job(automation, parsed, status_event=None, restore=None):
             )
         )
     status_lines.extend([
-        f"Expected responder ID: {parsed.get('reply_sender_id') or 'ANY'}",
+        f"Expected responder ID: <code>{parsed.get('reply_sender_id') or 'ANY'}</code>",
         f"Line account: {parsed.get('reply_account') or 'same as /wa'}",
         f"Delay: {parsed.get('delay', 0)}s",
             (
@@ -334,7 +349,7 @@ async def start_rep_job(automation, parsed, status_event=None, restore=None):
                     status_event,
                     "\n".join([
                         "🔔 Trigger detected",
-                        f"Source chat ID: {source_chat}",
+                        f"Source chat ID: <code>{source_chat}</code>",
                         f"Trigger sender ID: {trigger_sender_id or 'ANY'}",
                         f"Trigger message ID: {event.id}",
                         f"Account: {account_name}",
@@ -413,7 +428,7 @@ async def start_rep_job(automation, parsed, status_event=None, restore=None):
                         status_event,
                         "\n".join([
                             "✅ Initial reply sent",
-                            f"Source chat ID: {source_chat}",
+                            f"Source chat ID: <code>{source_chat}</code>",
                             f"Account: {account_name}",
                             f"Message ID: {wa_message.id}",
                             f"Text: {parsed['first_text']}",
@@ -508,7 +523,7 @@ async def start_rep_job(automation, parsed, status_event=None, restore=None):
                         await _edit_status(
                             status_event,
                             "⌛ No reply received\n"
-                            f"Source chat ID: {source_chat}\n"
+                            f"Source chat ID: <code>{source_chat}</code>\n"
                             f"Account: {account_name}\n"
                             "This cycle was skipped; listener remains active.",
                         )
@@ -557,8 +572,8 @@ async def start_rep_job(automation, parsed, status_event=None, restore=None):
                         status_event,
                         "\n".join([
                             "📩 Response received",
-                            f"Source chat ID: {source_chat}",
-                            f"Responder ID: {parsed.get('reply_sender_id') or 'ANY'}",
+                            f"Source chat ID: <code>{source_chat}</code>",
+                            f"Responder ID: <code>{parsed.get('reply_sender_id') or 'ANY'}</code>",
                             f"Response message ID: {response.id}",
                             f"Selected line: {selected_line or '(not found)'}",
                         ]),
@@ -590,8 +605,8 @@ async def start_rep_job(automation, parsed, status_event=None, restore=None):
                             status_event,
                             "\n".join([
                                 "✅ Cycle complete",
-                                f"Source chat ID: {source_chat}",
-                                f"Responder ID: {parsed.get('reply_sender_id') or 'ANY'}",
+                                f"Source chat ID: <code>{source_chat}</code>",
+                                f"Responder ID: <code>{parsed.get('reply_sender_id') or 'ANY'}</code>",
                                 f"Line account: {line_account_name}",
                                 f"Sent line: {selected_line}",
                                 (
@@ -768,7 +783,7 @@ async def _stop_rep_job(status_event, trigger, target_chat):
     if not matching:
         await _edit_status(
             status_event,
-            f'ℹ️ No active REP/REPLOOP job for "{trigger}" in chat {target_chat}.',
+            f'ℹ️ No active REP/REPLOOP job for "{trigger}" in chat <code>{target_chat}</code>.',
         )
         return False
 
@@ -792,7 +807,7 @@ async def _stop_rep_job(status_event, trigger, target_chat):
     await _edit_status(
         status_event,
         f'🛑 Stopped {len(matching)} REP job(s)\n'
-        f'Chat: {target_chat}\n'
+        f'Chat: <code>{target_chat}</code>\n'
         f'Trigger: {trigger}',
     )
     return True

@@ -9,7 +9,7 @@ Handler for react commands:
 
 """
 
-__TCM_FILE_HASH__ = "handlers__react_handler00002"
+__TCM_FILE_HASH__ = "handlers__react_handler00003"
 
 
 import asyncio
@@ -18,7 +18,6 @@ import re
 
 from telethon import events
 
-from config import BRIDGE_GROUP
 from command_parser import (
     parse_react_with_link_command,
 )
@@ -227,9 +226,6 @@ def register_react_handler(automation):
                         emoji=selected_emoji,
                         session_name=n,
                         main_client=automation.main_client,
-                        bridge_group_id=BRIDGE_GROUP,
-                        all_clone_clients=automation.clone_clients,
-                        all_clone_names=automation.clone_names,
                         skip_msg_id=None,
                     ))
                 results.extend(await asyncio.gather(*tasks, return_exceptions=True))

@@ -1,11 +1,11 @@
 
-__TCM_FILE_HASH__ = "handlers__status_handler00003"
+__TCM_FILE_HASH__ = "handlers__status_handler00006"
 
 import logging
 
 from telethon import events
 
-from config import BRIDGE_GROUP, BUTTON_CLICK_TIMEOUT
+from config import BUTTON_CLICK_TIMEOUT
 from state_persistence import get_all_loops, get_all_hunt_clicks
 from handlers.forward_handler import _jobs as forward_jobs, _job_meta as forward_job_meta
 
@@ -23,16 +23,10 @@ def register_status_handler(automation):
         if not automation.is_admin(event):
             return
 
-        bridge_display = (
-            f"`{BRIDGE_GROUP}`" if BRIDGE_GROUP is not None
-            else "disabled"
-        )
-
         lines = [
             "📊 **System Status**",
             f"Admin   : Main account "
             f"(ID `{automation._admin_user_id}`)",
-            f"Bridge  : {bridge_display}",
             f"BtnTime : {BUTTON_CLICK_TIMEOUT}s",
             f"ClickMode: new + edit + poll\n",
         ]
@@ -111,9 +105,9 @@ def register_status_handler(automation):
                 interval = params.get("loop_interval", "?")
                 lines.append(
                     f'• `{item.get("chat_id")}` → "{item.get("text")}" '
-                    f'(every {interval}s) | stop: `stop "{item.get("text")}"`'
+                    f'(every {interval}s) | stop: `stoploop "{item.get("text")}"`'
                 )
         try:
-            await event.edit("\n".join(lines), parse_mode=None)
+            await event.edit("\n".join(lines), parse_mode="md")
         except Exception:
-            await event.reply("\n".join(lines), parse_mode=None)
+            await event.reply("\n".join(lines), parse_mode="md")

@@ -1,6 +1,6 @@
 """Forward trigger messages to a bot and send a selected response line."""
 
-__TCM_FILE_HASH__ = "handlers__forward_handler00002"
+__TCM_FILE_HASH__ = "handlers__forward_handler00003"
 
 
 import asyncio
@@ -98,13 +98,11 @@ def _mono(text):
     return f"<code>{html.escape(str(text), quote=False)}</code>"
 
 
-async def _edit_and_delete(event, text, seconds=3):
+async def _edit_command(event, text):
     try:
         await event.edit(_mono(text), parse_mode="html")
-        await asyncio.sleep(seconds)
-        await event.delete()
     except Exception:
-        logger.debug("[FORWARD] Could not edit/delete status message", exc_info=True)
+        logger.debug("[FORWARD] Could not edit stop command", exc_info=True)
 
 
 async def _run_job(automation, parsed, target_chat_id, status_message):
@@ -333,7 +331,7 @@ def register_forward_handler(automation):
         if source_id is not None and (
             meta is None or int(meta.get("source_id", 0)) != source_id
         ):
-            await _edit_and_delete(
+            await _edit_command(
                 event,
                 f"No forward loop found for source {source_id} in chat {target}.",
             )
@@ -343,9 +341,9 @@ def register_forward_handler(automation):
             task.cancel()
             _job_meta.pop(target, None)
             _delete_state(target)
-            await _edit_and_delete(
+            await _edit_command(
                 event,
                 f"Forward stopped: {source_id or meta.get('source_id', target)} in {target}",
             )
         else:
-            await _edit_and_delete(event, f"No forward loop found in chat {target}.")
+            await _edit_command(event, f"No forward loop found in chat {target}.")

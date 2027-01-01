@@ -1,6 +1,6 @@
 """Clone membership listing and selective join/leave actions."""
 
-__TCM_FILE_HASH__ = "clone_settings__actions__all_actions00006"
+__TCM_FILE_HASH__ = "clone_settings__actions__all_actions00007"
 
 import asyncio
 import html
@@ -25,7 +25,6 @@ from telethon.tl.functions.messages import (
 )
 from telethon.tl.types import Channel, Chat, PeerChannel, PeerChat
 
-from config import BRIDGE_GROUP
 from progress_bar import build_progress_bar
 from ..utils.keyboards import make_inline_keyboard
 
@@ -53,15 +52,6 @@ def _chat_id(entity):
     if isinstance(entity, Channel):
         return f"-100{entity.id}"
     return f"-{entity.id}"
-
-
-def _is_bridge_entity(entity):
-    if BRIDGE_GROUP is None:
-        return False
-    try:
-        return int(_chat_id(entity)) == int(BRIDGE_GROUP)
-    except (AttributeError, TypeError, ValueError):
-        return False
 
 
 def _is_invalid_membership_entity(entity):
@@ -236,8 +226,6 @@ async def scan_memberships(automation, progress=None):
                 entity = dialog.entity
                 if not _is_group_or_channel_dialog(dialog):
                     continue
-                if _is_bridge_entity(entity):
-                    continue
                 key = _chat_key(entity)
                 item = memberships.setdefault(
                     key,
@@ -290,8 +278,6 @@ async def scan_memberships(automation, progress=None):
                     progress["dialogs"] += 1
                 entity = dialog.entity
                 if not _is_group_or_channel_dialog(dialog):
-                    continue
-                if _is_bridge_entity(entity):
                     continue
                 item = memberships.get(_chat_key(entity))
                 if item is not None:
@@ -674,9 +660,6 @@ async def _run_membership_action(
     if action == "left" and _is_invalid_membership_entity(item["entity"]):
         await message.answer("This entry is not an active group or channel.")
         return
-    if action == "left" and _is_bridge_entity(item["entity"]):
-        await message.answer("The configured bridge group is protected from leaving.")
-        return
     clone_records = {
         number: (client, name)
         for number, client, name in _clone_records(automation)
@@ -798,10 +781,6 @@ async def _run_selected_actions(event, automation, user_id, page):
     completed = 0
     for operation_index, (item, action, targets) in enumerate(operations, start=1):
         title = str(item.get("title", "Unknown group"))
-        if action == "left" and _is_bridge_entity(item["entity"]):
-            summary["failed"] += max(1, len(targets))
-            completed += len(targets)
-            continue
         if not targets:
             continue
         for clone_index in targets:

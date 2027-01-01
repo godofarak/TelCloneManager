@@ -1,5 +1,5 @@
 
-__TCM_FILE_HASH__ = "click_engine00002"
+__TCM_FILE_HASH__ = "click_engine00005"
 
 import asyncio
 import logging
@@ -58,7 +58,8 @@ def parse_click_sequence(raw: str, chain_delay: Optional[int] = None) -> List[Di
     if not first:
         return []
 
-    delay = DEFAULT_CHAIN_DELAY if chain_delay is None else max(0, int(chain_delay))
+    edit_delay = DEFAULT_CHAIN_DELAY if chain_delay is None else max(0, int(chain_delay))
+    range_delay = 0 if chain_delay is None else max(0, int(chain_delay))
     steps = [{"target": first, "transition": None}]
     index = 1
     while index < len(parts):
@@ -66,10 +67,29 @@ def parse_click_sequence(raw: str, chain_delay: Optional[int] = None) -> List[Di
         target = parts[index + 1].strip() if index + 1 < len(parts) else ""
         if not target:
             return []
+        previous = steps[-1]["target"]
+        if transition == ">>" and parse_coordinate(previous) and parse_coordinate(target):
+            start = parse_coordinate(previous)
+            end = parse_coordinate(target)
+            if start[0] == end[0] or start[1] == end[1]:
+                row_step = 0 if start[0] == end[0] else (1 if end[0] > start[0] else -1)
+                col_step = 0 if start[1] == end[1] else (1 if end[1] > start[1] else -1)
+                row, col = start
+                while (row, col) != end:
+                    row += row_step
+                    col += col_step
+                    steps.append({
+                        "target": f"{chr(ord('A') + row)}{col + 1}",
+                        "transition": "immediate",
+                        "delay": range_delay,
+                        "timeout": DEFAULT_CHAIN_EDIT_TIMEOUT,
+                    })
+                index += 2
+                continue
         steps.append({
             "target": target,
             "transition": "edit" if transition == "/>" else "immediate",
-            "delay": delay,
+            "delay": edit_delay if transition == "/>" else 0,
             "timeout": DEFAULT_CHAIN_EDIT_TIMEOUT,
         })
         index += 2
@@ -317,6 +337,7 @@ async def _poll_for_edits(
     poll_interval: float = 1.5,
     reply_to_msg_id: Optional[int] = None,
     allow_same_message: bool = False,
+    try_message=None,
 ):
     """
     Periodically re-fetch recent messages to catch edits that added buttons.
@@ -352,9 +373,12 @@ async def _poll_for_edits(
                     if found_event.is_set():
                         break
 
-                    success, clicked_id = await try_click_message(
-                        msg, step_target, session_name
-                    )
+                    if try_message is None:
+                        success, clicked_id = await try_click_message(
+                            msg, step_target, session_name
+                        )
+                    else:
+                        success, clicked_id = await try_message(msg)
                     if success:
                         result["success"] = True
                         result["clicked_id"] = clicked_id
@@ -438,7 +462,24 @@ async def _handle_single_step_click(
 
     
     found_event = asyncio.Event()
+    click_lock = asyncio.Lock()
     result = {"success": False, "clicked_id": None}
+
+    async def _try_message_once(message):
+        # NewMessage, MessageEdited, and polling can all observe the same
+        # button at nearly the same time. Serialize attempts and stop after
+        # the first successful click so one response cannot trigger repeats.
+        async with click_lock:
+            if found_event.is_set():
+                return (False, None)
+            success, clicked_id = await try_click_message(
+                message, step_target, session_name
+            )
+            if success:
+                result["success"] = True
+                result["clicked_id"] = clicked_id
+                found_event.set()
+            return (success, clicked_id)
 
     async def _on_new_message(event):
         if found_event.is_set():
@@ -454,13 +495,7 @@ async def _handle_single_step_click(
         if not event.message.buttons:
             return
 
-        success, clicked_id = await try_click_message(
-            event.message, step_target, session_name
-        )
-        if success:
-            result["success"] = True
-            result["clicked_id"] = clicked_id
-            found_event.set()
+        await _try_message_once(event.message)
 
     async def _on_message_edited(event):
         if found_event.is_set():
@@ -480,13 +515,7 @@ async def _handle_single_step_click(
             f"[CLICK] [{session_name}] Message {event.id} edited "
             f"— checking for buttons…"
         )
-        success, clicked_id = await try_click_message(
-            event.message, step_target, session_name
-        )
-        if success:
-            result["success"] = True
-            result["clicked_id"] = clicked_id
-            found_event.set()
+        await _try_message_once(event.message)
 
     new_handler = client.on(
         events.NewMessage(chats=chat_id)
@@ -504,6 +533,7 @@ async def _handle_single_step_click(
                 after_msg_id, found_event, result,
                 reply_to_msg_id=reply_to_msg_id,
                 allow_same_message=allow_same_message,
+                try_message=_try_message_once,
             )
         )
 
@@ -594,8 +624,16 @@ async def handle_button_click(
                 )
             else:
                 transition = step.get("transition")
-                if i > 0 and transition == "edit":
-                    wait_before_watch = step.get("delay", DEFAULT_CHAIN_DELAY)
+                if i > 0:
+                    # An explicit /N is the pacing interval for every step,
+                    # including immediate (>>) transitions and expanded
+                    # coordinate ranges. Without /N, preserve each operator's
+                    # normal delay behavior.
+                    wait_before_watch = (
+                        max(0, int(chain_delay))
+                        if chain_delay is not None
+                        else step.get("delay", 0)
+                    )
                     if wait_before_watch:
                         logger.info(
                             f"[CLICK] [{session_name}] ⏳ Waiting "

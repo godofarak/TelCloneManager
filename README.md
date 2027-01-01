@@ -162,9 +162,6 @@ API_HASH=replace_with_your_api_hash
 SESSIONS_DIR=./sessions
 MAIN_SESSION_NAME=main_commander
 
-# Optional bridge group. It must be a negative Telegram chat ID.
-BRIDGE_GROUP=-1001234567890
-BRIDGE_INVITE_LINK=
 
 # Timing
 BUTTON_CLICK_TIMEOUT=30
@@ -231,7 +228,6 @@ You will see a menu similar to this:
 8. Convert session
 9. Activate main
 10. Repair sessions
-11. Set bridge link
 12. Install missing packages
 0. Exit
 ```

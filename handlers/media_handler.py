@@ -2,7 +2,7 @@
 Handler for media commands: save as, send, del, list (vim/vom/mus/vid).
 """
 
-__TCM_FILE_HASH__ = "handlers__media_handler00002"
+__TCM_FILE_HASH__ = "handlers__media_handler00003"
 
 
 import asyncio
@@ -161,6 +161,15 @@ def register_media_handler(automation):
                 f"'{name}' → [{sender_desc}] in chat {chat_id}"
             )
 
+            # Voice and video message commands are ephemeral regardless of -n.
+            # Remove the command immediately before sending to the first session.
+            delete_before_send = media_type in {"vim", "vom"}
+            if delete_before_send:
+                try:
+                    await event.delete()
+                except Exception as e:
+                    logger.debug(f"[SEND-MEDIA] Could not delete command: {e}")
+
             
             success = 0
             failed = 0
@@ -192,7 +201,7 @@ def register_media_handler(automation):
             )
 
             
-            if no_trace:
+            if no_trace and not delete_before_send:
                 asyncio.create_task(
                     _auto_delete(
                         automation.main_client, event.chat_id,

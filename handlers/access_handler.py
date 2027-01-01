@@ -1,6 +1,6 @@
 """Telethon commands for granting and revoking Normal Mode menu access."""
 
-__TCM_FILE_HASH__ = "handlers__access_handler00002"
+__TCM_FILE_HASH__ = "handlers__access_handler00003"
 
 
 import logging
@@ -58,7 +58,8 @@ def register_access_handler(automation):
                         "at the same time.\n\n"
                         "Revoke access from this user first:\n"
                         f"Name: {label}\n"
-                        f"Chat ID: {current['user_id']}",
+                        f"Chat ID: <code>{current['user_id']}</code>",
+                        parse_mode="HTML",
                     )
             except Exception:
                 logger.debug("[ACCESS] Could not notify duplicate grant",

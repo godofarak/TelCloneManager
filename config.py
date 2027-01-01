@@ -1,5 +1,5 @@
 
-__TCM_FILE_HASH__ = "config00005"
+__TCM_FILE_HASH__ = "config00006"
 
 import os
 import sys
@@ -53,8 +53,6 @@ SESSIONS_DIR:      str = _get_str("SESSIONS_DIR", "./sessions")
 MAIN_SESSION_NAME: str = _get_str("MAIN_SESSION_NAME", "main_commander")
 
 
-BRIDGE_GROUP:       int | None = _get_optional_int("BRIDGE_GROUP")
-BRIDGE_INVITE_LINK: str        = _get_str("BRIDGE_INVITE_LINK")
 
 
 BUTTON_CLICK_TIMEOUT: int   = _get_int("BUTTON_CLICK_TIMEOUT", 30)

@@ -5,14 +5,12 @@ Safe message sender with support for:
   - Dclick (click until disappear)
   - Reply to bot
   - If/elif/else conditional logic
-  - Bridge fallback for private users
 """
 
-__TCM_FILE_HASH__ = "message_sender00003"
+__TCM_FILE_HASH__ = "message_sender00004"
 
 import asyncio
 import logging
-import time
 from typing import Dict, Optional
 
 from telethon import TelegramClient
@@ -26,16 +24,11 @@ from telethon.errors import (
 from entity_resolver import (
     ChatTarget,
     resolve_entity,
-    resolve_entity_with_bridge,
 )
 from click_engine import handle_button_click, find_matching_button
 from condition_engine import evaluate_condition, wait_for_bot_reply
 
 logger = logging.getLogger("TG-Auto")
-
-
-_BRIDGE_CACHE_TTL = 600
-_bridge_cache_until = {}
 
 
 async def _execute_action(
@@ -266,131 +259,6 @@ async def _handle_dclick(
     )
 
 
-async def pre_bridge_target(
-    target,
-    main_client,
-    bridge_group_id,
-    all_clone_clients,
-    all_clone_names,
-):
-    """
-    Pre-bridge a target BEFORE sending from clones.
-    Returns the (possibly updated) send target.
-    """
-    if main_client is None:
-        return target
-
-    if not all_clone_clients:
-        return target
-
-    if isinstance(target, str) and target.startswith("@"):
-        return target
-
-    cache_key = str(target)
-    if _bridge_cache_until.get(cache_key, 0) > time.monotonic():
-        logger.debug(f"[SEND-PREP] Reusing bridge cache for {target}")
-        return target
-
-
-    try:
-        entity = await main_client.get_entity(target)
-        username = getattr(entity, "username", None)
-        if username:
-            new_target = f"@{username}"
-            logger.info(
-                f"[SEND-PREP] Main found @username for {target}: {new_target}"
-            )
-            _bridge_cache_until[cache_key] = time.monotonic() + _BRIDGE_CACHE_TTL
-            return new_target
-    except Exception as e:
-        logger.debug(f"[SEND-PREP] Can't get Main entity for {target}: {e}")
-
-
-    already_ok = 0
-    for client in all_clone_clients:
-        try:
-            await client.get_entity(target)
-            already_ok += 1
-        except Exception:
-            pass
-
-    if already_ok == len(all_clone_clients):
-        _bridge_cache_until[cache_key] = time.monotonic() + _BRIDGE_CACHE_TTL
-        return target
-
-    logger.info(
-        f"[SEND-PREP] {len(all_clone_clients) - already_ok} clone(s) can't "
-        f"resolve {target}"
-    )
-
-
-    try:
-        entity = await main_client.get_entity(target)
-
-        try:
-            marker = await main_client.send_message(entity, "\u200b")
-            await asyncio.sleep(0.5)
-        except Exception:
-            marker = None
-
-        if marker and bridge_group_id is not None:
-            try:
-                from telethon.tl.functions.messages import ForwardMessagesRequest
-                bridge_entity = await main_client.get_entity(bridge_group_id)
-                await main_client(ForwardMessagesRequest(
-                    from_peer=entity,
-                    id=[marker.id],
-                    to_peer=bridge_entity,
-                    with_my_score=False,
-                    drop_author=False,
-                ))
-                logger.info(f"[SEND-PREP] Forwarded marker to bridge")
-
-                await asyncio.sleep(3)
-
-                async def refresh(client, name):
-                    try:
-                        async for _ in client.iter_dialogs(limit=30):
-                            pass
-                    except Exception:
-                        pass
-
-                tasks = [
-                    refresh(c, n)
-                    for c, n in zip(all_clone_clients, all_clone_names)
-                ]
-                await asyncio.gather(*tasks, return_exceptions=True)
-
-                success = 0
-                for client in all_clone_clients:
-                    try:
-                        await client.get_entity(target)
-                        success += 1
-                    except Exception:
-                        pass
-
-                logger.info(
-                    f"[SEND-PREP] After bridge: {success}/{len(all_clone_clients)} "
-                    f"clones can resolve"
-                )
-
-            except Exception as e:
-                logger.error(f"[SEND-PREP] Bridge forward failed: {e}")
-
-        if marker:
-            try:
-                await main_client.delete_messages(entity, [marker.id])
-            except Exception:
-                pass
-
-    except Exception as e:
-        logger.error(f"[SEND-PREP] Bridge strategy failed: {e}")
-
-
-    _bridge_cache_until[cache_key] = time.monotonic() + _BRIDGE_CACHE_TTL
-    return target
-
-
 async def safe_send_message(
     client,
     chat_target,
@@ -400,11 +268,6 @@ async def safe_send_message(
     button_text=None,
     reply_text=None,
     if_structure=None,
-    main_client=None,
-    bridge_group_id=None,
-    all_clone_clients=None,
-    all_clone_names=None,
-    override_target=None,
     dclick_text=None,
     dclick_delay=0,
     click_chain_delay=None,
@@ -416,16 +279,12 @@ async def safe_send_message(
 ):
     """
     Send a text message with full feature support:
-      - Bridge fallback
       - If/elif/else
       - Button click
       - Dclick (click until disappear)
       - Reply
     """
-    target_val = (
-        override_target if override_target is not None
-        else chat_target.send_target
-    )
+    target_val = chat_target.send_target
     kwargs = {}
     if reply_to:
         kwargs["reply_to"] = reply_to
@@ -435,23 +294,6 @@ async def safe_send_message(
         client, target_val, session_name=session_name, silent=True,
     )
 
-
-    if entity is None and main_client is not None and bridge_group_id is not None:
-        logger.info(
-            f"[SEND] [{session_name}] {target_val} not cached — trying bridge…"
-        )
-        try:
-            entity = await resolve_entity_with_bridge(
-                client=client,
-                target=target_val,
-                session_name=session_name,
-                main_client=main_client,
-                bridge_group_id=bridge_group_id,
-                other_clones=all_clone_clients,
-                other_names=all_clone_names,
-            )
-        except Exception as e:
-            logger.error(f"[SEND] [{session_name}] Bridge error: {e}")
 
     if entity is None:
         logger.error(

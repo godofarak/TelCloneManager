@@ -1,12 +1,12 @@
 
-__TCM_FILE_HASH__ = "handlers__mirror_handler00003"
+__TCM_FILE_HASH__ = "handlers__mirror_handler00004"
 
 import asyncio
 import logging
 
 from telethon import TelegramClient, events
 
-from config import BRIDGE_GROUP, AUTO_DELETE_DELAY
+from config import AUTO_DELETE_DELAY
 from command_parser import parse_send_command
 from entity_resolver import ChatTarget, auto_extract_chat_target, resolve_entity
 from message_sender import safe_send_message
@@ -215,8 +215,6 @@ def register_mirror_handler(automation):
 
         chat_target = await auto_extract_chat_target(
             automation.main_client, event,
-            automation.clone_clients, automation.clone_names,
-            BRIDGE_GROUP,
         )
 
         reply_to_id = event.reply_to_msg_id

@@ -5,12 +5,11 @@ Handles:
   - Setting active Main session
   - Converting between Main ↔ Clone
   - Samsung device profiles
-  - Bridge group invite link
   - Phone number registry (prevent duplicates)
   - Slot management (reuse deleted numbers)
 """
 
-__TCM_FILE_HASH__ = "session_manager00007"
+__TCM_FILE_HASH__ = "session_manager00008"
 
 
 import os
@@ -24,12 +23,7 @@ import threading
 from typing import Dict, List, Optional
 
 from telethon import TelegramClient
-from telethon.tl.functions.messages import ImportChatInviteRequest
-from telethon.tl.functions.channels import JoinChannelRequest
 from telethon.errors import (
-    UserAlreadyParticipantError,
-    InviteHashExpiredError,
-    InviteHashInvalidError,
     FloodWaitError,
     PhoneNumberBannedError,
     PhoneNumberInvalidError,
@@ -37,7 +31,7 @@ from telethon.errors import (
 
 from config import (
     API_ID, API_HASH,
-    SESSIONS_DIR, MAIN_SESSION_NAME, BRIDGE_INVITE_LINK,
+    SESSIONS_DIR, MAIN_SESSION_NAME,
 )
 
 logger = logging.getLogger("TG-Auto")
@@ -109,7 +103,6 @@ def load_state() -> Dict:
     if not os.path.exists(STATE_FILE):
         return {
             "active_main": MAIN_SESSION_NAME,
-            "bridge_invite_link": "",
             "used_phones": {},
             "repair_ran": False,
             "invalid_sessions": [],
@@ -120,7 +113,6 @@ def load_state() -> Dict:
         if str(data.get("active_main", "")).lower() == "main":
             data["active_main"] = MAIN_SESSION_NAME
         data.setdefault("active_main", MAIN_SESSION_NAME)
-        data.setdefault("bridge_invite_link", "")
         data.setdefault("used_phones", {})
         data.setdefault("repair_ran", False)
         data.setdefault("invalid_sessions", [])
@@ -128,7 +120,6 @@ def load_state() -> Dict:
     except Exception:
         return {
             "active_main": MAIN_SESSION_NAME,
-            "bridge_invite_link": "",
             "used_phones": {},
             "repair_ran": False,
             "invalid_sessions": [],
@@ -1440,106 +1431,3 @@ def delete_session(name: str, session_type: str) -> Dict:
     unregister_phone_by_name(name)
     delete_session_info(name)
     return {"success": True, "message": f"Deleted '{name}'"}
-
-
-
-
-
-
-def set_bridge_invite_link(link: str) -> Dict:
-    state = load_state()
-    state["bridge_invite_link"] = link.strip()
-    save_state(state)
-    logger.info("[SESSION] Bridge invite link updated")
-    return {"success": True, "message": "Invite link saved"}
-
-
-def get_bridge_invite_link() -> str:
-    
-    
-    
-    configured_link = (BRIDGE_INVITE_LINK or "").strip()
-    if configured_link:
-        return configured_link
-    state = load_state()
-    return (state.get("bridge_invite_link", "") or "").strip()
-
-
-def bridge_join_was_completed(session_name: str) -> bool:
-    """Return whether this session already completed the current bridge join."""
-    state = load_state()
-    link = get_bridge_invite_link()
-    completed = state.get("bridge_joined", {})
-    return bool(link and completed.get(session_name) == link)
-
-
-def mark_bridge_join_completed(session_name: str):
-    """Persist successful bridge membership for the configured invite link."""
-    state = load_state()
-    link = get_bridge_invite_link()
-    if not link:
-        return
-    completed = state.setdefault("bridge_joined", {})
-    completed[session_name] = link
-    save_state(state)
-
-
-async def auto_join_bridge(client: TelegramClient, session_name: str) -> bool:
-    invite_link = get_bridge_invite_link()
-
-    if not invite_link:
-        logger.warning(f"[BRIDGE-JOIN] [{session_name}] No invite link configured")
-        return False
-
-    invite_hash = None
-    for prefix in (
-        "https://t.me/+",
-        "https://t.me/joinchat/",
-        "t.me/+",
-        "t.me/joinchat/",
-    ):
-        if invite_link.startswith(prefix):
-            invite_hash = invite_link[len(prefix):]
-            break
-
-    is_public = False
-    public_name = None
-    if invite_hash is None:
-        for prefix in ("https://t.me/", "t.me/", "@"):
-            if invite_link.startswith(prefix):
-                public_name = invite_link[len(prefix):]
-                is_public = True
-                break
-
-    try:
-        if is_public and public_name:
-            entity = await client.get_entity(public_name)
-            await client(JoinChannelRequest(entity))
-            logger.info(f"[BRIDGE-JOIN] [{session_name}] ✓ Joined public group")
-        elif invite_hash:
-            await client(ImportChatInviteRequest(hash=invite_hash))
-            logger.info(f"[BRIDGE-JOIN] [{session_name}] ✓ Joined via invite")
-        else:
-            logger.error(f"[BRIDGE-JOIN] [{session_name}] Invalid invite link")
-            return False
-        mark_bridge_join_completed(session_name)
-        return True
-
-    except UserAlreadyParticipantError:
-        logger.info(f"[BRIDGE-JOIN] [{session_name}] Already a member")
-        mark_bridge_join_completed(session_name)
-        return True
-
-    except (InviteHashExpiredError, InviteHashInvalidError) as e:
-        logger.error(f"[BRIDGE-JOIN] [{session_name}] Invalid invite: {e}")
-        return False
-
-    except FloodWaitError as e:
-        logger.warning(f"[BRIDGE-JOIN] [{session_name}] FloodWait {e.seconds}s")
-        return False
-
-    except Exception as e:
-        logger.error(
-            f"[BRIDGE-JOIN] [{session_name}] Failed: {type(e).__name__}: {e}"
-        )
-        return False

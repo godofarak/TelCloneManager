@@ -14,7 +14,7 @@ Features:
   - Graceful shutdown
 """
 
-__TCM_FILE_HASH__ = "bot00003"
+__TCM_FILE_HASH__ = "bot00004"
 
 import os
 import sys
@@ -92,7 +92,6 @@ from config import (
     MAIN_USER_ID,
     SESSIONS_DIR,
     MAIN_SESSION_NAME,
-    BRIDGE_GROUP,
     BUTTON_CLICK_TIMEOUT,
     AUTO_DELETE_DELAY,
 )
@@ -187,15 +186,6 @@ async def _notify_failed_clone(automation, clone_name, reason):
 
 
 def validate_config():
-    if BRIDGE_GROUP is not None:
-        if not isinstance(BRIDGE_GROUP, int):
-            raise TypeError("BRIDGE_GROUP must be int or None")
-        if BRIDGE_GROUP >= 0:
-            raise ValueError("BRIDGE_GROUP must be negative")
-        logger.info(f"[CONFIG] BRIDGE_GROUP={BRIDGE_GROUP} ✓")
-    else:
-        logger.info("[CONFIG] BRIDGE_GROUP=None")
-
     if not isinstance(BUTTON_CLICK_TIMEOUT, int) or BUTTON_CLICK_TIMEOUT < 1:
         raise ValueError("BUTTON_CLICK_TIMEOUT must be positive int")
     logger.info(f"[CONFIG] BUTTON_CLICK_TIMEOUT={BUTTON_CLICK_TIMEOUT}s ✓")
@@ -1255,30 +1245,6 @@ class TelegramAutomation:
         await self._load_commander_identities()
 
 
-        try:
-            from session_manager import (
-                auto_join_bridge,
-                bridge_join_was_completed,
-                get_bridge_invite_link,
-            )
-            invite_link = get_bridge_invite_link()
-            bridge_enabled = invite_link and BRIDGE_GROUP is not None
-        except Exception as e:
-            logger.error(f"[BRIDGE-JOIN] Setup error: {e}")
-            invite_link = None
-            bridge_enabled = False
-
-        if bridge_enabled and not bridge_join_was_completed("Main"):
-            logger.info("[BRIDGE-JOIN] [Main] Joining bridge…")
-            try:
-                await auto_join_bridge(self.main_client, "Main")
-                await asyncio.sleep(2)
-            except Exception as e:
-                logger.error(f"[BRIDGE-JOIN] [Main] Failed: {e}")
-        elif bridge_enabled:
-            logger.debug("[BRIDGE-JOIN] [Main] Already processed for this invite")
-
-
         for cp in clone_paths:
             name = os.path.basename(cp)
             client = None
@@ -1329,21 +1295,6 @@ class TelegramAutomation:
                 logger.info(
                     f"[CLONE] ✓ {name}: {me.first_name} (@{me.username}, ID={me.id})"
                 )
-
-                if bridge_enabled and not bridge_join_was_completed(name):
-                    logger.info(f"[BRIDGE-JOIN] [{name}] Joining…")
-                    try:
-                        from session_manager import auto_join_bridge
-                        await auto_join_bridge(client, name)
-                        await asyncio.sleep(2)
-                    except Exception as e:
-                        logger.error(
-                            f"[BRIDGE-JOIN] [{name}] Failed: {e}"
-                        )
-                elif bridge_enabled:
-                    logger.debug(
-                        f"[BRIDGE-JOIN] [{name}] Already processed for this invite"
-                    )
 
             except DEAD_SESSION_ERRORS as e:
                 logger.error(
@@ -1637,8 +1588,6 @@ class TelegramAutomation:
                     f"(ID={self._admin_user_id})",
                     f"{C.BCYAN}Clones{C.RESET}      : "
                     f"{C.BWHITE}{len(self.clone_clients)}{C.RESET}",
-                    f"{C.BYELLOW}Bridge{C.RESET}      : "
-                    f"{C.BWHITE}{BRIDGE_GROUP}{C.RESET}",
                     f"{C.BCYAN}Clone Mgr{C.RESET}   : "
                     f"{C.BWHITE}@clone_manager_bot{C.RESET} "
                     f"{C.DIM}(inline settings){C.RESET}",

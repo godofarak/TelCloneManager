@@ -10,7 +10,7 @@ Supports:
   - Per-session, per-chat reaction cache
 """
 
-__TCM_FILE_HASH__ = "react_engine00002"
+__TCM_FILE_HASH__ = "react_engine00003"
 
 
 import asyncio
@@ -432,29 +432,15 @@ async def resolve_peer_and_react(
     emoji,
     session_name="Unknown",
     main_client=None,
-    bridge_group_id=None,
-    all_clone_clients=None,
-    all_clone_names=None,
     skip_msg_id=None,
 ):
     """
     Resolve peer then send reaction with smart emoji picking.
     Uses Telegram API to discover allowed reactions.
     """
-    from entity_resolver import resolve_entity, resolve_entity_with_bridge
+    from entity_resolver import resolve_entity
 
     peer = await resolve_entity(client, chat_id, session_name, silent=True)
-
-    if peer is None and main_client and bridge_group_id:
-        peer = await resolve_entity_with_bridge(
-            client=client,
-            target=chat_id,
-            session_name=session_name,
-            main_client=main_client,
-            bridge_group_id=bridge_group_id,
-            other_clones=all_clone_clients,
-            other_names=all_clone_names,
-        )
 
     if peer is None:
         logger.error(

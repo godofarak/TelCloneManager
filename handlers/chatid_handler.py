@@ -1,9 +1,10 @@
 """Handler for reporting Telegram chat IDs to Saved Messages."""
 
-__TCM_FILE_HASH__ = "handlers__chatid_handler00002"
+__TCM_FILE_HASH__ = "handlers__chatid_handler00003"
 
 
 import logging
+import html
 import re
 from urllib.parse import parse_qs, urlsplit
 
@@ -158,25 +159,29 @@ def register_chatid_handler(automation):
 
         lines = [
             "Chat ID",
-            f"ID: {chat_id}",
+            f"ID: <code>{chat_id}</code>",
             f"Type: {kind}",
         ]
         if target is not None:
-            lines.append(f"Target: {target}")
+            lines.append(f"Target: {html.escape(target)}")
         if title:
-            lines.append(f"Title: {title}")
+            lines.append(f"Title: {html.escape(str(title))}")
         if username:
-            lines.append(f"Username: @{username}")
+            lines.append(f"Username: @{html.escape(str(username))}")
         text = "\n".join(lines)
 
         try:
-            await automation.main_client.send_message("me", text, parse_mode=None)
+            await automation.main_client.send_message("me", text, parse_mode="html")
             await event.edit(
-                f"✅ Chat ID sent to Saved Messages: {chat_id}", parse_mode=None
+                f"✅ Chat ID sent to Saved Messages: <code>{chat_id}</code>",
+                parse_mode="html",
             )
         except Exception as exc:
             logger.error("[CHATID] Failed to save/edit result: %s", exc)
             try:
-                await event.edit(f"⚠️ Could not send Chat ID: {chat_id}", parse_mode=None)
+                await event.edit(
+                    f"⚠️ Could not send Chat ID: <code>{chat_id}</code>",
+                    parse_mode="html",
+                )
             except Exception:
                 pass

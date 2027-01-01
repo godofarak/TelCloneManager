@@ -7,14 +7,13 @@ This provides local admin operations for the CLI client:
   - Get logs
   - Check packages
   - Activate main
-  - Bridge link
 
 Access is protected by:
   1. Bind to 127.0.0.1 only (not reachable from internet)
   2. Bearer token in Authorization header
 """
 
-__TCM_FILE_HASH__ = "admin_api00005"
+__TCM_FILE_HASH__ = "admin_api00006"
 
 
 import time
@@ -401,14 +400,12 @@ def api_sessions_list():
             list_all_mains,
             list_clones,
             load_state,
-            get_bridge_invite_link,
         )
         state = load_state()
         return jsonify({
             "active_main": state.get("active_main", "Main"),
             "mains": list_all_mains(),
             "clones": list_clones(),
-            "bridge_link": get_bridge_invite_link(),
         })
     except Exception as e:
         return jsonify({"error": str(e)}), 500
@@ -424,18 +421,6 @@ def api_sessions_activate():
         if not name:
             return jsonify({"success": False, "message": "Name required"})
         return jsonify(set_active_main(name))
-    except Exception as e:
-        return jsonify({"success": False, "message": str(e)})
-
-
-@api_app.route("/sessions/bridge", methods=["POST"])
-@require_token
-def api_sessions_bridge():
-    try:
-        from session_manager import set_bridge_invite_link
-        data = request.get_json(silent=True) or {}
-        link = data.get("link", "").strip()
-        return jsonify(set_bridge_invite_link(link))
     except Exception as e:
         return jsonify({"success": False, "message": str(e)})
 
