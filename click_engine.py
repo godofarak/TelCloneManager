@@ -1,5 +1,5 @@
 
-__TCM_FILE_HASH__ = "click_engine00005"
+__TCM_FILE_HASH__ = "click_engine00006"
 
 import asyncio
 import logging
@@ -623,8 +623,14 @@ async def handle_button_click(
                 )
             else:
                 transition = step.get("transition")
-                if i > 0 and transition == "edit":
-                    wait_before_watch = step.get("delay", DEFAULT_CHAIN_DELAY)
+                if i > 0:
+                    # An explicit /N paces every subsequent click, including
+                    # immediate transitions and expanded coordinate ranges.
+                    wait_before_watch = (
+                        max(0, int(chain_delay))
+                        if chain_delay is not None
+                        else step.get("delay", 0)
+                    )
                     if wait_before_watch:
                         logger.info(
                             f"[CLICK] [{session_name}] ⏳ Waiting "
